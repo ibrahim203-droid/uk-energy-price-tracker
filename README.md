@@ -1,2 +1,263 @@
 # uk-energy-tracker
-Daily UK gas and electricity price tracker with spark spread
+
+Daily UK gas and electricity price tracker, with spark spread and clean spark
+spread.
+
+It downloads two wholesale prices and works out the spark spread (roughly
+what a gas power station earns). It also works out the clean spark spread
+(the same, after paying for carbon emissions). It saves everything in a small
+database file and draws it all on one chart. A GitHub Actions workflow can
+run it automatically every morning.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python tracker.py --days 90
+```
+
+This creates `energy_prices.db` (the database) and `prices.png` (the chart).
+Run it again any time: new days get added and existing days are updated, never
+duplicated.
+
+![Latest chart](prices.png)
+
+## What the two prices are
+
+**Electricity: Market Index Price (£/MWh).** Elexon runs the system that
+settles who owes what in the GB electricity market. Every half hour it
+records the average price that electricity traded at on the short-term
+power exchanges. That gives 48 prices a day.
+
+**Gas: System Average Price, or SAP (pence/kWh).** National Gas runs
+Britain's high-pressure gas pipes. Each "gas day" (05:00 to 05:00) it
+publishes the average price of gas bought and sold for delivery that same
+day. That is one price per day.
+
+## How the program works, step by step
+
+All the code is in `tracker.py`, split into six steps.
+
+### Step 1: Get electricity prices (`fetch_electricity`)
+
+The program asks Elexon's website for the half-hourly prices. An API is just
+a web address that returns data instead of a web page. Elexon only allows 7
+days per request, so the program asks for 6 days at a time.
+
+Two small wrinkles, both handled for you:
+
+- **Summer time.** Elexon's days follow UK clock time, but its web address
+  works in GMT. In summer, a day's first half hour starts at 23:00 GMT the
+  night before. So each request starts a couple of hours early, and anything
+  belonging to the wrong day is thrown away.
+- **Repeats.** Because the requests overlap slightly, a few half hours come
+  back twice. The program counts each half hour only once.
+
+To turn 48 half-hourly prices into one daily price it uses a
+**volume-weighted average**. Half hours with more electricity traded count
+for more. It works like your average price per item when you buy 3 items at
+£1 and 1 at £5: the answer is (3×1 + 1×5) / 4 = £2, not (1 + 5) / 2 = £3.
+
+### Step 2: Get gas prices (`fetch_gas`)
+
+The program asks the National Gas data portal for SAP as a CSV file, which is
+a spreadsheet saved as plain text. It reads the date and the price from each
+row. SAP is already one price per day, so nothing needs averaging.
+
+### Step 3: Save to a database (`open_db`, `save`, `load`)
+
+SQLite stores a whole database in one ordinary file, so there is no server to
+set up. There are three tables. Think of each one as a spreadsheet tab, with
+one row per day:
+
+| table          | columns                        |
+|----------------|--------------------------------|
+| `electricity`  | `day`, `price_gbp_per_mwh`     |
+| `gas`          | `day`, `price_p_per_kwh`       |
+| `spark_spread` | `day`, `spread_gbp_per_mwh`    |
+| `clean_spark_spread` | `day`, `spread_gbp_per_mwh` |
+
+`day` is the "primary key", which means each date can appear only once. If
+you save a day that is already there, the new value replaces the old one.
+
+### Step 4: Work out the spark spread (`spark_spread`)
+
+The **spark spread** is the gap between what a gas power station gets for
+selling 1 MWh of electricity and what it pays for the gas to make it. It is
+like a bakery's margin between the price of a loaf and the cost of its flour.
+
+```
+spark spread = electricity price − (gas price ÷ efficiency)
+```
+
+**Why divide by efficiency?** A power station can't turn all the energy in
+gas into electricity; a lot is lost as heat. We assume 50% efficiency, which
+is typical for a modern gas plant. So it burns 2 MWh of gas to make 1 MWh of
+electricity, and dividing the gas price by 0.5 is the same as doubling it.
+
+**Worked example** with real data, 10 October 2026:
+
+1. Electricity: £81.69/MWh.
+2. Gas: 6.524p/kWh, which is £65.24/MWh (multiply by 10; see step 5).
+3. Gas needed for 1 MWh of electricity: £65.24 ÷ 0.5 = £130.48.
+4. Spark spread: £81.69 − £130.48 = **−£48.79/MWh**.
+
+A **positive** spread means a gas plant covers its fuel cost, with money left
+over for staff, maintenance and profit. A **negative** spread means it would
+lose money on fuel alone, so it has a reason to switch off that day.
+
+The spread is only worked out for days that have both prices. To try a
+different efficiency, change `EFFICIENCY` near the top of `tracker.py`.
+
+Two simplifications to keep in mind:
+
+- It ignores the cost of carbon. Step 5 adds that.
+- A gas day runs 05:00 to 05:00, while an electricity day runs midnight to
+  midnight. The program simply pairs prices with the same date.
+
+### Step 5: Add the carbon cost (`carbon_cost_per_mwh`, `clean_spark_spread`)
+
+Burning gas releases CO₂, and in Great Britain a power station has to pay
+for every tonne it emits. The **clean spark spread** is the spark spread
+minus that carbon cost:
+
+```
+clean spark spread = spark spread − carbon cost
+carbon cost        = (CO₂ per MWh of gas ÷ efficiency) × carbon price
+```
+
+The plant pays two carbon charges, which are added together:
+
+- **UK ETS (Emissions Trading Scheme).** The plant must hand in one
+  "allowance" for each tonne of CO₂. Allowances are bought and sold, so
+  their price moves like any market price.
+- **Carbon Price Support.** An extra tax per tonne that only power
+  stations in Great Britain pay, on top of the UK ETS.
+
+**Worked example** with the settings in `tracker.py`:
+
+1. Carbon price: £62.97 (UK ETS) + £18.00 (Carbon Price Support) = £80.97
+   per tonne.
+2. Burning 1 MWh of gas releases 0.18231 tonnes of CO₂.
+3. At 50% efficiency, 1 MWh of electricity needs 2 MWh of gas, so it
+   releases 0.18231 ÷ 0.5 = 0.36462 tonnes.
+4. Carbon cost: 0.36462 × £80.97 = **£29.52 per MWh of electricity**.
+5. On 10 October 2026: −£48.79 − £29.52 = **−£78.31/MWh**.
+
+**Where the figures come from, and how to update them.** They are set near
+the top of `tracker.py`, under "Carbon settings":
+
+| Setting | Value | Source | How often it changes |
+|---|---|---|---|
+| UK ETS price | £62.97/t | UKA settlement on 16 Oct 2026, as listed by [Purely Energy](https://www.purelyenergy.co.uk/tools/carbon/uk-ets). ICE Futures Europe publishes the official settlement. | Every trading day |
+| Carbon Price Support | £18.00/t | Set for 2026-27 in the Autumn Budget 2024, kept for 2027-28 in the Autumn Budget 2025 ([Deloitte summary](https://taxscape.deloitte.com/measures-autumn-budget-2024/climate-change-levy-and-carbon-price-support.aspx); see the Budget documents on gov.uk). | Each Budget. The government has announced it ends from April 2028; set it to 0 then. |
+| Gas emissions factor | 0.18231 t CO₂e per MWh | UK Government "Greenhouse gas reporting: conversion factors 2026" (DESNZ, on gov.uk): Fuels > Natural gas > kWh (Gross CV). | Each June |
+
+To update the carbon price, change the two numbers in
+`CARBON_PRICE_GBP_PER_TONNE = 62.97 + 18.00`.
+
+These figures came from web search results on 20 October 2026. The official
+pages (gov.uk, ICE) couldn't be opened from the computer this was built on.
+Check them against those pages before relying on them.
+
+Two simplifications:
+
+- **One carbon price for every day.** The real UK ETS price moved during
+  these 90 days, but the program uses today's setting for all of them. So
+  older days are only approximate.
+- **CO₂e, not just CO₂.** The government factor counts all greenhouse
+  gases from burning gas (CO₂ plus small amounts of methane and nitrous
+  oxide). The UK ETS only charges for the CO₂, so the carbon cost comes out
+  very slightly too high.
+
+### Step 6: Draw the chart (`plot`)
+
+The two prices are quoted in different units, so the chart first converts gas
+into the same unit as electricity:
+
+> 1 MWh = 1,000 kWh and £1 = 100p, so **p/kWh × 10 = £/MWh**.
+> For example, 8p/kWh is £80/MWh.
+
+Now all four lines share one y-axis: electricity, gas, the spark spread
+and the clean spark spread. The black line at £0 makes it easy to spot days
+when a spread was negative.
+
+## Daily automatic updates
+
+The file `.github/workflows/daily-update.yml` tells GitHub to run the
+tracker for you every morning, on GitHub's own computers. Your computer
+doesn't need to be on.
+
+**What happens each morning:**
+
+1. At 06:17 UTC, GitHub starts a fresh computer. That's 07:17 UK time in
+   summer and 06:17 in winter, because GitHub's clock doesn't change for
+   British Summer Time.
+2. It downloads this repository and installs Python and the packages.
+3. It runs `python tracker.py --days 7`. That fetches the last 7 days, so
+   if a run is missed or a price gets corrected, the next run fixes it.
+   Older days stay in the database.
+4. It saves the updated `energy_prices.db` and `prices.png` back into the
+   repository as a new commit by "github-actions[bot]". The chart at the
+   top of this README updates with it.
+
+**Running it by hand:** open the repository on GitHub, click the **Actions**
+tab, choose **Daily price update** on the left, then click **Run workflow**
+and **Run workflow** again. After a minute or two you'll see a green tick
+and a new commit.
+
+**It only starts once this is merged into `main`.** GitHub only runs
+scheduled workflows, and only shows the Run workflow button, for workflow
+files on the repository's main branch. Until this pull request is merged,
+nothing runs automatically.
+
+Good to know:
+
+- If a run fails, for example because one of the data websites is down,
+  GitHub normally emails you. The next morning's run tries again.
+- GitHub may run scheduled jobs a little late when it is busy.
+- In a public repository, GitHub turns scheduled workflows off after 60
+  days without activity. If that happens, the Actions tab shows a button
+  to turn it back on.
+- The carbon settings in `tracker.py` don't update themselves. Change them
+  by hand when the prices move.
+
+## Checked against live data
+
+The program was run against both live websites on 20 October 2026, fetching
+90 days (22 July to 19 October):
+
+- **Electricity:** all 90 days came back, each with all 48 half hours. One
+  day (10 October) was worked out by hand from Elexon's raw data and matched
+  the database exactly (£81.69/MWh).
+- **Electricity provider:** `APXMIDP` is the right choice. Elexon's other
+  provider, `N2EXMIDP`, reports zero for both price and volume.
+- **Gas series ID:** the right ID is `PUBOB603` ("SAP, Actual Day"). The ID
+  first guessed, `PUBOBJ1067`, returned nothing.
+- **Gas CSV columns:** `Applicable For` (a date like `01/10/2026`) and
+  `Value` are correct. Prices are in pence per kWh. The portal defines a
+  related price as "SAP + 0.0533 p/kWh", which confirms the unit.
+- Running the script twice left 90 rows in each table, so no duplicates.
+- **Spark spread:** worked out for all 90 days. One day (10 October) was
+  checked by hand and matched (−£48.79/MWh). Over the 90 days the spread
+  ran from −£100.32 to +£77.20/MWh, averaging +£14.20. It was negative on 23
+  days.
+- **Clean spark spread:** worked out for all 90 days, with a carbon cost of
+  £29.52/MWh. One day (10 October) was checked by hand and matched
+  (−£78.31/MWh). It ran from −£129.84 to +£47.68/MWh, averaging −£15.32. It
+  was negative on 52 of the 90 days.
+- **Daily run:** running `python tracker.py --days 7` (what the workflow
+  does) kept all 90 days in the database and the chart.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+The tests run without the internet. They use small examples, some copied
+from the real responses, to check the averaging (including ignoring repeated
+half hours), the CSV reading, the unit conversion, the spark spread
+(including days missing a price, and a different efficiency), the carbon
+cost and clean spark spread, the database and the chart.
