@@ -1,5 +1,5 @@
-"""Offline tests. The inputs below are small hand-written examples shaped
-like the APIs' responses, not real market data."""
+"""Offline tests. They use small examples copied from, or shaped like, the
+APIs' real responses, so they run without the internet."""
 from datetime import date
 
 import tracker
@@ -8,10 +8,11 @@ import tracker
 def test_daily_weighted_average():
     d = date(2026, 1, 1)
     records = [
-        {"settlementDate": "2026-01-01", "price": 100, "volume": 300},
-        {"settlementDate": "2026-01-01", "price": 60, "volume": 100},
-        {"settlementDate": "2026-01-01", "price": 999, "volume": 0},  # no trading: ignored
-        {"settlementDate": "2026-01-02", "price": 50, "volume": 10},  # outside range
+        {"settlementDate": "2026-01-01", "settlementPeriod": 1, "price": 100, "volume": 300},
+        {"settlementDate": "2026-01-01", "settlementPeriod": 2, "price": 60, "volume": 100},
+        {"settlementDate": "2026-01-01", "settlementPeriod": 2, "price": 60, "volume": 100},  # repeat: ignored
+        {"settlementDate": "2026-01-01", "settlementPeriod": 3, "price": 999, "volume": 0},  # no trading: ignored
+        {"settlementDate": "2026-01-02", "settlementPeriod": 1, "price": 50, "volume": 10},  # outside range
     ]
     # (100*300 + 60*100) / 400 = 90
     assert tracker.daily_weighted_average(records, d, d) == {d: 90.0}
@@ -20,9 +21,9 @@ def test_daily_weighted_average():
 def test_parse_gas_csv():
     text = (
         "Applicable At,Applicable For,Data Item,Value,Generated Time,Quality Indicator\n"
-        "02/01/2026 12:00,01/01/2026,\"SAP, Actual Day\",8.1234,02/01/2026 12:00,\n"
+        "20/10/2026 12:40:00,01/10/2026,\"SAP, Actual Day\",6.1255,20/10/2026 12:41:00,L\n"
     )
-    assert tracker.parse_gas_csv(text) == {date(2026, 1, 1): 8.1234}
+    assert tracker.parse_gas_csv(text) == {date(2026, 10, 1): 6.1255}
 
 
 def test_unit_conversion():

@@ -27,18 +27,18 @@ CHART_FILE = "prices.png"
 
 # Elexon Insights Solution API: Market Index Data. No API key needed.
 ELEXON_URL = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
-# Elexon gets market index data from two exchanges. APX (now EPEX Spot) is the
-# one that reports trading volumes, which we need for a weighted average.
+# Elexon gets market index data from two exchanges. Only APX (now EPEX Spot)
+# reports real prices and volumes; the other (N2EX) shows zeros.
 ELEXON_PROVIDER = "APXMIDP"
-# We ask for at most this many days per request, to keep each request small.
-ELEXON_CHUNK_DAYS = 7
+# Elexon refuses requests covering more than 7 days, so we ask for 6 days at a
+# time (each request also starts a couple of hours early; see below).
+ELEXON_CHUNK_DAYS = 6
 
 # National Gas data portal: "Find Gas Data" download. No API key needed.
 NATIONAL_GAS_URL = "https://data.nationalgas.com/api/find-gas-data-download"
-# Each data series on the portal has an ID. This should be the ID of
-# "SAP, Actual Day". If the download comes back empty, look up the ID on
-# https://data.nationalgas.com (Find Gas Data > Prices) and paste it here.
-SAP_SERIES_ID = "PUBOBJ1067"
+# Each data series on the portal has an ID. PUBOB603 is "SAP, Actual Day":
+# one final price per gas day, in pence per kWh.
+SAP_SERIES_ID = "PUBOB603"
 
 
 # --- Step 1: fetch electricity prices -----------------------------------------
@@ -55,8 +55,13 @@ def fetch_electricity(start: date, end: date) -> dict[date, float]:
     chunk_start = start
     while chunk_start <= end:
         chunk_end = min(chunk_start + timedelta(days=ELEXON_CHUNK_DAYS - 1), end)
+        # Elexon's days follow UK clock time. In summer (BST) a day's first
+        # half hour starts at 23:00 the night before in GMT, which is the time
+        # zone the API uses. So we start each request at 22:00 the day before,
+        # to be sure we catch it. Extra half hours from the wrong day are
+        # thrown away later.
         params = {
-            "from": f"{chunk_start.isoformat()}T00:00Z",
+            "from": f"{(chunk_start - timedelta(days=1)).isoformat()}T22:00Z",
             "to": f"{(chunk_end + timedelta(days=1)).isoformat()}T00:00Z",
             "dataProviders": ELEXON_PROVIDER,
             "format": "json",
@@ -73,7 +78,14 @@ def daily_weighted_average(records: list[dict], start: date, end: date) -> dict[
     """Turn Elexon's half-hourly records into one weighted price per day."""
     money = {}   # day -> sum of price x volume  (roughly, £ spent)
     volume = {}  # day -> sum of volume          (MWh traded)
+    seen = set()
     for r in records:
+        # Our requests overlap slightly, so some half hours arrive twice.
+        # Count each (day, half hour) only once.
+        key = (r["settlementDate"], r["settlementPeriod"])
+        if key in seen:
+            continue
+        seen.add(key)
         day = date.fromisoformat(r["settlementDate"])
         if not (start <= day <= end) or not r.get("volume"):
             continue  # skip days outside our range and half hours with no trading

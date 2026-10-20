@@ -35,8 +35,17 @@ All the code is in `tracker.py`, split into four steps.
 ### Step 1: Get electricity prices (`fetch_electricity`)
 
 The program asks Elexon's website for the half-hourly prices. An API is just
-a web address that returns data instead of a web page. It asks for a week at
-a time so each request stays small.
+a web address that returns data instead of a web page. Elexon only allows 7
+days per request, so the program asks for 6 days at a time.
+
+Two small wrinkles, both handled for you:
+
+- **Summer time.** Elexon's days follow UK clock time, but its web address
+  works in GMT. In summer, a day's first half hour starts at 23:00 GMT the
+  night before. So each request starts a couple of hours early, and anything
+  belonging to the wrong day is thrown away.
+- **Repeats.** Because the requests overlap slightly, a few half hours come
+  back twice. The program counts each half hour only once.
 
 To turn 48 half-hourly prices into one daily price it uses a
 **volume-weighted average**. Half hours with more electricity traded count
@@ -88,21 +97,22 @@ prices are already in the database, so you only need to match the days in
 the two tables, convert gas with `p_per_kwh_to_gbp_per_mwh`, and apply the
 formula. Adding a carbon price turns this into the "clean spark spread".
 
-## Things to check on the first real run
+## Checked against live data
 
-The code was written without being able to reach either website. The offline
-tests pass, but these details haven't been confirmed against live data yet:
+The program was run against both live websites on 20 October 2026, fetching
+90 days (22 July to 19 October):
 
-- **Gas series ID.** `SAP_SERIES_ID` in `tracker.py` should be the National
-  Gas portal ID for "SAP, Actual Day". If the script says no SAP data came
-  back, find the right ID on <https://data.nationalgas.com> (Find Gas Data,
-  then Prices) and paste it in.
-- **Gas CSV column names.** The code expects columns called `Applicable For`
-  (a date like `01/10/2026`) and `Value`. If the real file uses different
-  names, change them in `parse_gas_csv`.
-- **Electricity provider.** The code uses `APXMIDP` because that provider
-  reports volumes. If prices come back empty, check the volumes in Elexon's
-  response.
+- **Electricity:** all 90 days came back, each with all 48 half hours. One
+  day (10 October) was worked out by hand from Elexon's raw data and matched
+  the database exactly (£81.69/MWh).
+- **Electricity provider:** `APXMIDP` is the right choice. Elexon's other
+  provider, `N2EXMIDP`, reports zero for both price and volume.
+- **Gas series ID:** the right ID is `PUBOB603` ("SAP, Actual Day"). The ID
+  first guessed, `PUBOBJ1067`, returned nothing.
+- **Gas CSV columns:** `Applicable For` (a date like `01/10/2026`) and
+  `Value` are correct. Prices are in pence per kWh. The portal defines a
+  related price as "SAP + 0.0533 p/kWh", which confirms the unit.
+- Running the script twice left 90 rows in each table, so no duplicates.
 
 ## Tests
 
@@ -111,6 +121,7 @@ pip install pytest
 python -m pytest
 ```
 
-The tests use small hand-written examples, not real market data. They check
-the averaging, the CSV reading, the unit conversion, the database and the
+The tests run without the internet. They use small examples, some copied
+from the real responses, to check the averaging (including ignoring repeated
+half hours), the CSV reading, the unit conversion, the database and the
 chart.
