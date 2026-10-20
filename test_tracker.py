@@ -30,6 +30,16 @@ def test_unit_conversion():
     assert tracker.p_per_kwh_to_gbp_per_mwh(8) == 80
 
 
+def test_spark_spread():
+    d1, d2, d3 = date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)
+    electricity = {d1: 100.0, d2: 60.0, d3: 90.0}
+    gas = {d1: 4.0, d2: 4.0}  # no gas price for d3, so no spread that day
+    # d1: 100 - 40 / 0.5 = 20.   d2: 60 - 80 = -20 (losing money on fuel)
+    assert tracker.spark_spread(electricity, gas) == {d1: 20.0, d2: -20.0}
+    # A more efficient plant (60%) needs less gas: 100 - 40 / 0.6 = 33.33
+    assert tracker.spark_spread(electricity, gas, efficiency=0.6)[d1] == 33.33
+
+
 def test_save_load_and_plot(tmp_path):
     db = tracker.open_db(str(tmp_path / "test.db"))
     tracker.save(db, "gas", {date(2026, 1, 1): 8.0})
@@ -38,5 +48,9 @@ def test_save_load_and_plot(tmp_path):
 
     tracker.save(db, "electricity", {date(2026, 1, 1): 85.0, date(2026, 1, 2): 90.0})
     chart = tmp_path / "chart.png"
-    tracker.plot(tracker.load(db, "electricity"), {date(2026, 1, 1): 8.0, date(2026, 1, 2): 8.5}, str(chart))
+    gas = {date(2026, 1, 1): 8.0, date(2026, 1, 2): 8.5}
+    spread = tracker.spark_spread(tracker.load(db, "electricity"), gas)
+    tracker.save(db, "spark_spread", spread)
+    assert tracker.load(db, "spark_spread") == {date(2026, 1, 1): -75.0, date(2026, 1, 2): -80.0}
+    tracker.plot(tracker.load(db, "electricity"), gas, spread, str(chart))
     assert chart.stat().st_size > 0

@@ -1,9 +1,10 @@
 # uk-energy-tracker
 
-Daily UK gas and electricity price tracker, with a spark spread to come.
+Daily UK gas and electricity price tracker, with spark spread.
 
-It downloads two wholesale prices, saves them in a small database file, and
-draws them on one chart.
+It downloads two wholesale prices, works out the spark spread (roughly what a
+gas power station earns), saves everything in a small database file, and
+draws it all on one chart.
 
 ## Quick start
 
@@ -30,7 +31,7 @@ day. That is one price per day.
 
 ## How the program works, step by step
 
-All the code is in `tracker.py`, split into four steps.
+All the code is in `tracker.py`, split into five steps.
 
 ### Step 1: Get electricity prices (`fetch_electricity`)
 
@@ -61,18 +62,56 @@ row. SAP is already one price per day, so nothing needs averaging.
 ### Step 3: Save to a database (`open_db`, `save`, `load`)
 
 SQLite stores a whole database in one ordinary file, so there is no server to
-set up. There are two tables. Think of each one as a spreadsheet tab, with
+set up. There are three tables. Think of each one as a spreadsheet tab, with
 one row per day:
 
-| table         | columns                        |
-|---------------|--------------------------------|
-| `electricity` | `day`, `price_gbp_per_mwh`     |
-| `gas`         | `day`, `price_p_per_kwh`       |
+| table          | columns                        |
+|----------------|--------------------------------|
+| `electricity`  | `day`, `price_gbp_per_mwh`     |
+| `gas`          | `day`, `price_p_per_kwh`       |
+| `spark_spread` | `day`, `spread_gbp_per_mwh`    |
 
 `day` is the "primary key", which means each date can appear only once. If
 you save a day that is already there, the new value replaces the old one.
 
-### Step 4: Draw the chart (`plot`)
+### Step 4: Work out the spark spread (`spark_spread`)
+
+The **spark spread** is the gap between what a gas power station gets for
+selling 1 MWh of electricity and what it pays for the gas to make it. It is
+like a bakery's margin between the price of a loaf and the cost of its flour.
+
+```
+spark spread = electricity price − (gas price ÷ efficiency)
+```
+
+**Why divide by efficiency?** A power station can't turn all the energy in
+gas into electricity; a lot is lost as heat. We assume 50% efficiency, which
+is typical for a modern gas plant. So it burns 2 MWh of gas to make 1 MWh of
+electricity, and dividing the gas price by 0.5 is the same as doubling it.
+
+**Worked example** with real data, 10 October 2026:
+
+1. Electricity: £81.69/MWh.
+2. Gas: 6.524p/kWh, which is £65.24/MWh (multiply by 10; see step 5).
+3. Gas needed for 1 MWh of electricity: £65.24 ÷ 0.5 = £130.48.
+4. Spark spread: £81.69 − £130.48 = **−£48.79/MWh**.
+
+A **positive** spread means a gas plant covers its fuel cost, with money left
+over for staff, maintenance and profit. A **negative** spread means it would
+lose money on fuel alone, so it has a reason to switch off that day.
+
+The spread is only worked out for days that have both prices. To try a
+different efficiency, change `EFFICIENCY` near the top of `tracker.py`.
+
+Two simplifications to keep in mind:
+
+- It ignores the cost of carbon. Gas plants must also buy carbon allowances
+  for the CO₂ they emit. Subtracting that cost too gives the "clean spark
+  spread".
+- A gas day runs 05:00 to 05:00, while an electricity day runs midnight to
+  midnight. The program simply pairs prices with the same date.
+
+### Step 5: Draw the chart (`plot`)
 
 The two prices are quoted in different units, so the chart first converts gas
 into the same unit as electricity:
@@ -80,22 +119,9 @@ into the same unit as electricity:
 > 1 MWh = 1,000 kWh and £1 = 100p, so **p/kWh × 10 = £/MWh**.
 > For example, 8p/kWh is £80/MWh.
 
-Now both lines share one y-axis and you can compare them directly.
-
-## Adding the spark spread later
-
-The **spark spread** is roughly what a gas power station earns per MWh of
-electricity before its other costs:
-
-```
-spark spread = electricity price − (gas price ÷ efficiency)
-```
-
-A typical modern gas plant is about 50% efficient. That means it burns 2 MWh
-of gas to make 1 MWh of electricity, so you divide the gas price by 0.5. Both
-prices are already in the database, so you only need to match the days in
-the two tables, convert gas with `p_per_kwh_to_gbp_per_mwh`, and apply the
-formula. Adding a carbon price turns this into the "clean spark spread".
+Now all three lines share one y-axis: electricity, gas and the spark spread.
+The black line at £0 makes it easy to spot days when the spread was
+negative.
 
 ## Checked against live data
 
@@ -113,6 +139,10 @@ The program was run against both live websites on 20 October 2026, fetching
   `Value` are correct. Prices are in pence per kWh. The portal defines a
   related price as "SAP + 0.0533 p/kWh", which confirms the unit.
 - Running the script twice left 90 rows in each table, so no duplicates.
+- **Spark spread:** worked out for all 90 days. One day (10 October) was
+  checked by hand and matched (−£48.79/MWh). Over the 90 days the spread
+  ran from −£100.32 to +£77.20/MWh, averaging +£14.20. It was negative on 23
+  days.
 
 ## Tests
 
@@ -123,5 +153,6 @@ python -m pytest
 
 The tests run without the internet. They use small examples, some copied
 from the real responses, to check the averaging (including ignoring repeated
-half hours), the CSV reading, the unit conversion, the database and the
-chart.
+half hours), the CSV reading, the unit conversion, the spark spread
+(including days missing a price, and a different efficiency), the database
+and the chart.

@@ -1,13 +1,16 @@
 """
 UK energy price tracker.
 
-Fetches two daily UK wholesale prices, saves them in a small database, and
-draws them on one chart:
+Fetches two daily UK wholesale prices, works out the spark spread, saves
+everything in a small database, and draws it all on one chart:
 
   * Electricity: the Market Index Price from Elexon (the company that runs
     the GB electricity balancing and settlement system).
   * Gas: the System Average Price (SAP) from National Gas (the company that
     runs Britain's high-pressure gas network).
+
+The spark spread is electricity price minus the cost of the gas needed to
+make that electricity. It shows roughly what a gas power station earns.
 
 Run it with:   python tracker.py --days 90
 """
@@ -39,6 +42,10 @@ NATIONAL_GAS_URL = "https://data.nationalgas.com/api/find-gas-data-download"
 # Each data series on the portal has an ID. PUBOB603 is "SAP, Actual Day":
 # one final price per gas day, in pence per kWh.
 SAP_SERIES_ID = "PUBOB603"
+
+# How efficient we assume a gas power station is: 0.5 means 50% of the energy
+# in the gas becomes electricity, so 2 MWh of gas makes 1 MWh of electricity.
+EFFICIENCY = 0.5
 
 
 # --- Step 1: fetch electricity prices -----------------------------------------
@@ -142,6 +149,7 @@ def open_db(path: str = DB_FILE) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE IF NOT EXISTS electricity (day TEXT PRIMARY KEY, price_gbp_per_mwh REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS gas (day TEXT PRIMARY KEY, price_p_per_kwh REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS spark_spread (day TEXT PRIMARY KEY, spread_gbp_per_mwh REAL)")
     return db
 
 
@@ -161,7 +169,7 @@ def load(db: sqlite3.Connection, table: str) -> dict[date, float]:
     return {date.fromisoformat(day): price for day, price in rows}
 
 
-# --- Step 4: plot both prices on one chart ------------------------------------
+# --- Step 4: work out the spark spread ----------------------------------------
 
 def p_per_kwh_to_gbp_per_mwh(p_per_kwh: float) -> float:
     """Convert gas from pence per kWh to pounds per MWh.
@@ -172,8 +180,29 @@ def p_per_kwh_to_gbp_per_mwh(p_per_kwh: float) -> float:
     return p_per_kwh * 10
 
 
-def plot(electricity: dict[date, float], gas: dict[date, float], path: str = CHART_FILE) -> None:
-    """Draw both prices in the same unit (£/MWh) so they can be compared directly."""
+def spark_spread(electricity: dict[date, float], gas: dict[date, float],
+                 efficiency: float = EFFICIENCY) -> dict[date, float]:
+    """Return {day: spark spread in £/MWh} for every day that has both prices.
+
+    spark spread = electricity price - gas price / efficiency
+
+    At 50% efficiency a power station burns 2 MWh of gas for each 1 MWh of
+    electricity, so the gas cost per MWh of electricity is the gas price
+    divided by 0.5 (that is, doubled). Example: electricity £100/MWh and
+    gas 4p/kWh (£40/MWh) gives 100 - 40 / 0.5 = 100 - 80 = £20/MWh.
+    """
+    spreads = {}
+    for day in sorted(electricity.keys() & gas.keys()):  # days in both tables
+        gas_cost = p_per_kwh_to_gbp_per_mwh(gas[day]) / efficiency
+        spreads[day] = round(electricity[day] - gas_cost, 2)
+    return spreads
+
+
+# --- Step 5: plot everything on one chart -------------------------------------
+
+def plot(electricity: dict[date, float], gas: dict[date, float],
+         spread: dict[date, float], path: str = CHART_FILE) -> None:
+    """Draw both prices and the spark spread in the same unit (£/MWh)."""
     import matplotlib
     matplotlib.use("Agg")  # draw straight to a file; no window needed
     import matplotlib.pyplot as plt
@@ -183,7 +212,11 @@ def plot(electricity: dict[date, float], gas: dict[date, float], path: str = CHA
     fig, ax = plt.subplots(figsize=(10, 5))
     ax.plot(list(electricity), list(electricity.values()), label="Electricity (Market Index Price)")
     ax.plot(list(gas_gbp), list(gas_gbp.values()), label="Gas (System Average Price)")
-    ax.set_title("UK wholesale energy prices, daily")
+    ax.plot(list(spread), list(spread.values()),
+            label=f"Spark spread ({EFFICIENCY:.0%} efficiency)")
+    # Below this line, running a gas power station loses money on fuel alone.
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_title("UK wholesale energy prices and spark spread, daily")
     ax.set_ylabel("£ per MWh")
     ax.grid(alpha=0.3)
     ax.legend()
@@ -214,8 +247,13 @@ def main() -> None:
     save(db, "gas", gas)
     print(f"  gas: {len(gas)} days")
 
-    # Plot everything in the database, not just what we fetched this time.
-    plot(load(db, "electricity"), load(db, "gas"))
+    # Work out the spark spread from everything in the database, not just
+    # what we fetched this time, then store it and plot it.
+    electricity, gas = load(db, "electricity"), load(db, "gas")
+    spread = spark_spread(electricity, gas)
+    save(db, "spark_spread", spread)
+    print(f"  spark spread: {len(spread)} days")
+    plot(electricity, gas, spread)
 
 
 if __name__ == "__main__":
