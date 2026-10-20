@@ -40,6 +40,16 @@ def test_spark_spread():
     assert tracker.spark_spread(electricity, gas, efficiency=0.6)[d1] == 33.33
 
 
+def test_carbon_cost_and_clean_spark_spread():
+    # 0.2 t CO2 per MWh of gas / 0.5 efficiency = 0.4 t per MWh of power,
+    # at £50/t that's £20/MWh.
+    assert tracker.carbon_cost_per_mwh(carbon_price=50, emissions=0.2, efficiency=0.5) == 20
+    # The real settings: 0.18231 / 0.5 x 80.97 = £29.52/MWh
+    assert round(tracker.carbon_cost_per_mwh(), 2) == 29.52
+    d1, d2 = date(2026, 1, 1), date(2026, 1, 2)
+    assert tracker.clean_spark_spread({d1: 20.0, d2: -20.0}, carbon_cost=20) == {d1: 0.0, d2: -40.0}
+
+
 def test_save_load_and_plot(tmp_path):
     db = tracker.open_db(str(tmp_path / "test.db"))
     tracker.save(db, "gas", {date(2026, 1, 1): 8.0})
@@ -52,5 +62,8 @@ def test_save_load_and_plot(tmp_path):
     spread = tracker.spark_spread(tracker.load(db, "electricity"), gas)
     tracker.save(db, "spark_spread", spread)
     assert tracker.load(db, "spark_spread") == {date(2026, 1, 1): -75.0, date(2026, 1, 2): -80.0}
-    tracker.plot(tracker.load(db, "electricity"), gas, spread, str(chart))
+    clean = tracker.clean_spark_spread(spread, carbon_cost=20)
+    tracker.save(db, "clean_spark_spread", clean)
+    assert tracker.load(db, "clean_spark_spread") == {date(2026, 1, 1): -95.0, date(2026, 1, 2): -100.0}
+    tracker.plot(tracker.load(db, "electricity"), gas, spread, clean, str(chart))
     assert chart.stat().st_size > 0

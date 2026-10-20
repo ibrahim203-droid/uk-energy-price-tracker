@@ -1,8 +1,9 @@
 """
 UK energy price tracker.
 
-Fetches two daily UK wholesale prices, works out the spark spread, saves
-everything in a small database, and draws it all on one chart:
+Fetches two daily UK wholesale prices, works out the spark spread and clean
+spark spread, saves everything in a small database, and draws it all on one
+chart:
 
   * Electricity: the Market Index Price from Elexon (the company that runs
     the GB electricity balancing and settlement system).
@@ -11,6 +12,8 @@ everything in a small database, and draws it all on one chart:
 
 The spark spread is electricity price minus the cost of the gas needed to
 make that electricity. It shows roughly what a gas power station earns.
+The clean spark spread also subtracts the cost of the plant's carbon
+emissions.
 
 Run it with:   python tracker.py --days 90
 """
@@ -46,6 +49,32 @@ SAP_SERIES_ID = "PUBOB603"
 # How efficient we assume a gas power station is: 0.5 means 50% of the energy
 # in the gas becomes electricity, so 2 MWh of gas makes 1 MWh of electricity.
 EFFICIENCY = 0.5
+
+# --- Carbon settings (update these by hand from time to time) ----------------
+# These figures came from web search results on 20 October 2026; check them
+# against the official sources named below before relying on them.
+
+# What a GB gas power station pays per tonne of CO2 it emits, in £. It is
+# two charges added together:
+#   * UK ETS allowance price: £62.97/t, the settlement price on 16 October
+#     2026 as listed by Purely Energy
+#     (https://www.purelyenergy.co.uk/tools/carbon/uk-ets). This moves every
+#     day; ICE Futures Europe publishes the official UKA futures settlement.
+#   * Carbon Price Support: £18.00/t, the rate set for 2026-27 in the Autumn
+#     Budget 2024 and kept for 2027-28 in the Autumn Budget 2025 (see the
+#     Budget documents on gov.uk, or Deloitte's summary:
+#     https://taxscape.deloitte.com/measures-autumn-budget-2024/climate-change-levy-and-carbon-price-support.aspx).
+#     The government has announced it will end from April 2028; set it to 0
+#     then.
+CARBON_PRICE_GBP_PER_TONNE = 62.97 + 18.00
+
+# Tonnes of CO2 (strictly CO2e: all greenhouse gases) released by burning
+# 1 MWh of natural gas. 0.18231 kg CO2e per
+# kWh on a gross CV basis, from the UK Government's "Greenhouse gas reporting:
+# conversion factors 2026" (DESNZ, gov.uk), Fuels > Natural gas > kWh (Gross
+# CV). kg per kWh is the same number as tonnes per MWh. Gross CV matches how
+# SAP is priced. A new set of factors comes out each June.
+GAS_EMISSIONS_T_PER_MWH = 0.18231
 
 
 # --- Step 1: fetch electricity prices -----------------------------------------
@@ -150,6 +179,7 @@ def open_db(path: str = DB_FILE) -> sqlite3.Connection:
     db.execute("CREATE TABLE IF NOT EXISTS electricity (day TEXT PRIMARY KEY, price_gbp_per_mwh REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS gas (day TEXT PRIMARY KEY, price_p_per_kwh REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS spark_spread (day TEXT PRIMARY KEY, spread_gbp_per_mwh REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS clean_spark_spread (day TEXT PRIMARY KEY, spread_gbp_per_mwh REAL)")
     return db
 
 
@@ -198,29 +228,54 @@ def spark_spread(electricity: dict[date, float], gas: dict[date, float],
     return spreads
 
 
+def carbon_cost_per_mwh(carbon_price: float = CARBON_PRICE_GBP_PER_TONNE,
+                        emissions: float = GAS_EMISSIONS_T_PER_MWH,
+                        efficiency: float = EFFICIENCY) -> float:
+    """Carbon cost, in £, of making 1 MWh of electricity from gas.
+
+    At 50% efficiency the plant burns 2 MWh of gas per MWh of electricity.
+    Each MWh of gas releases 0.18231 t of CO2, so that's 0.36462 t, and each
+    tonne costs £80.97. Example: 0.18231 / 0.5 x 80.97 = £29.52.
+    """
+    return emissions / efficiency * carbon_price
+
+
+def clean_spark_spread(spread: dict[date, float],
+                       carbon_cost: float | None = None) -> dict[date, float]:
+    """Return {day: clean spark spread in £/MWh}: the spark spread minus
+    the carbon cost. The same carbon price is used for every day."""
+    if carbon_cost is None:
+        carbon_cost = carbon_cost_per_mwh()
+    return {day: round(value - carbon_cost, 2) for day, value in spread.items()}
+
+
 # --- Step 5: plot everything on one chart -------------------------------------
 
 def plot(electricity: dict[date, float], gas: dict[date, float],
-         spread: dict[date, float], path: str = CHART_FILE) -> None:
-    """Draw both prices and the spark spread in the same unit (£/MWh)."""
+         spread: dict[date, float], clean_spread: dict[date, float],
+         path: str = CHART_FILE) -> None:
+    """Draw both prices and both spreads in the same unit (£/MWh)."""
     import matplotlib
     matplotlib.use("Agg")  # draw straight to a file; no window needed
     import matplotlib.pyplot as plt
 
     gas_gbp = {day: p_per_kwh_to_gbp_per_mwh(p) for day, p in gas.items()}
 
-    fig, ax = plt.subplots(figsize=(10, 5))
+    fig, ax = plt.subplots(figsize=(10, 6))
     ax.plot(list(electricity), list(electricity.values()), label="Electricity (Market Index Price)")
     ax.plot(list(gas_gbp), list(gas_gbp.values()), label="Gas (System Average Price)")
     ax.plot(list(spread), list(spread.values()),
             label=f"Spark spread ({EFFICIENCY:.0%} efficiency)")
+    ax.plot(list(clean_spread), list(clean_spread.values()),
+            label=f"Clean spark spread (carbon £{CARBON_PRICE_GBP_PER_TONNE:.2f}/t)")
     # Below this line, running a gas power station loses money on fuel alone.
     ax.axhline(0, color="black", linewidth=0.8)
-    ax.set_title("UK wholesale energy prices and spark spread, daily")
+    ax.set_title("UK wholesale energy prices and spark spreads, daily")
     ax.set_ylabel("£ per MWh")
     ax.grid(alpha=0.3)
-    ax.legend()
     fig.autofmt_xdate()
+    # Put the key below the chart so it never covers a line.
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False)
     fig.tight_layout()
     fig.savefig(path, dpi=120)
     print(f"Chart saved to {path}")
@@ -253,7 +308,11 @@ def main() -> None:
     spread = spark_spread(electricity, gas)
     save(db, "spark_spread", spread)
     print(f"  spark spread: {len(spread)} days")
-    plot(electricity, gas, spread)
+    clean = clean_spark_spread(spread)
+    save(db, "clean_spark_spread", clean)
+    print(f"  clean spark spread: {len(clean)} days "
+          f"(carbon cost £{carbon_cost_per_mwh():.2f}/MWh)")
+    plot(electricity, gas, spread, clean)
 
 
 if __name__ == "__main__":
