@@ -6,8 +6,8 @@ spread.
 It downloads two wholesale prices and works out the spark spread (roughly
 what a gas power station earns). It also works out the clean spark spread
 (the same, after paying for carbon emissions). It saves everything in a small
-database file and draws it all on one chart. A GitHub Actions workflow can
-run it automatically every morning.
+database file and draws it all on one chart. A GitHub Actions workflow runs
+it automatically every day and saves the new data and chart back here.
 
 ## Quick start
 
@@ -21,6 +21,34 @@ Run it again any time: new days get added and existing days are updated, never
 duplicated.
 
 ![Latest chart](prices.png)
+
+## What the data shows so far
+
+From 22 July to 27 November 2026 (129 days), assuming 50% efficiency and the
+same carbon price (£80.97/t) for every day. All figures are averages in £/MWh.
+
+| Month (2026) | Days | Electricity | Gas | Spark spread | Clean spark spread | Days the clean spread was negative |
+|---|---|---|---|---|---|---|
+| July (from 22nd) | 10 | 113.3 | 49.7 | 14.0 | −15.5 | 5 |
+| August | 31 | 130.3 | 51.6 | 27.1 | −2.4 | 16 |
+| September | 30 | 129.6 | 64.3 | 0.9 | −28.6 | 19 |
+| October | 31 | 153.6 | 72.4 | 8.9 | −20.6 | 20 |
+| November (to 27th) | 27 | 208.1 | 75.7 | 56.6 | 27.1 | 3 |
+
+- **Most days were close to break-even.** After paying for gas and carbon, a
+  gas plant made money on 66 of the 129 days. The clean spark spread
+  averaged −£7.72/MWh.
+- **November turned it round.** Electricity averaged 35% more than in October
+  (£208.1 against £153.6) while gas rose only 5% (£75.7 against £72.4). So
+  the clean spark spread went from −£20.6 to +£27.1. Electricity drove the
+  change, not gas.
+- **Weekends are cheaper.** Electricity averaged £129.89 on Saturdays and
+  Sundays and £158.75 on weekdays, when more power is used.
+- **Extremes.** The cheapest day for electricity was Saturday 19 September
+  (£33.78, spark spread −£100.32). The dearest was Monday 9 November
+  (£290.45, spark spread +£145.57).
+
+These numbers are a snapshot. The chart above updates every day.
 
 ## What the two prices are
 
@@ -206,16 +234,17 @@ tab, choose **Daily price update** on the left, then click **Run workflow**
 and **Run workflow** again. After a minute or two you'll see a green tick
 and a new commit.
 
-**It only starts once this is merged into `main`.** GitHub only runs
-scheduled workflows, and only shows the Run workflow button, for workflow
-files on the repository's main branch. Until this pull request is merged,
-nothing runs automatically.
+**Status:** it has run every day since 20 October 2026. Each run adds a
+commit by "github-actions[bot]" called "Daily price update for" the date it
+fetched up to.
 
 Good to know:
 
 - If a run fails, for example because one of the data websites is down,
   GitHub normally emails you. The next morning's run tries again.
-- GitHub may run scheduled jobs a little late when it is busy.
+- GitHub starts scheduled jobs late when it is busy. Since late October most
+  runs here have started between 12:00 and 18:30 UTC rather than at 06:17.
+  For daily prices that doesn't matter.
 - In a public repository, GitHub turns scheduled workflows off after 60
   days without activity. If that happens, the Actions tab shows a button
   to turn it back on.
