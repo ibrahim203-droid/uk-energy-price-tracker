@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UK Energy Price Tracker</title>
+<meta name="description" content="Daily UK wholesale electricity and gas prices, and the clean spark spread: what a gas power station keeps after paying for gas and carbon. Updated automatically every day.">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="UK Energy Price Tracker">
+<meta property="og:description" content="Daily UK wholesale electricity and gas prices, and what a gas power station keeps after paying for gas and carbon. Latest: {{HERO_VALUE_PLAIN}} per MWh on {{LATEST_DATE}}.">
+<meta property="og:url" content="{{SITE_URL}}">
+<meta property="og:image" content="{{SITE_URL}}share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23257de0'/%3E%3Cpath d='M5 21l6-7 5 4 6-9 5 5' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* Layout: one column, 1040px at most. A headline figure, four small tiles,
+   two charts that share one time axis, then tables and the method. */
+:root {
+  --page: #f4f6f9;
+  --surface: #ffffff;
+  --sunken: #f1f4f7;
+  --ink: #141a21;
+  --ink-2: #56616d;
+  --ink-3: #8b95a1;
+  --grid: #e7eaee;
+  --axis: #c2c8cf;
+  --border: rgba(20, 26, 33, 0.1);
+  --elec: #257de0;
+  --gas: #f47230;
+  --elec-wash: rgba(37, 125, 224, 0.12);
+  --gas-wash: rgba(244, 114, 48, 0.14);
+  --elec-tint: #e9f2fc;
+  --elec-ink: #17508f;
+  --gas-tint: #fdeee6;
+  --gas-ink: #9a4212;
+  --link: #1b64be;
+  --shadow: 0 1px 2px rgba(20, 26, 33, 0.05), 0 10px 28px -18px rgba(20, 26, 33, 0.25);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0c0e11;
+    --surface: #171a1e;
+    --sunken: #1e2227;
+    --ink: #eef1f4;
+    --ink-2: #9ea8b3;
+    --ink-3: #6f7984;
+    --grid: #2a2f36;
+    --axis: #464d56;
+    --border: rgba(255, 255, 255, 0.1);
+    --elec: #338ced;
+    --gas: #e76624;
+    --elec-wash: rgba(51, 140, 237, 0.16);
+    --gas-wash: rgba(231, 102, 36, 0.18);
+    --elec-tint: #14283f;
+    --elec-ink: #9cc8f8;
+    --gas-tint: #3a1f10;
+    --gas-ink: #f6b08a;
+    --link: #6aabf1;
+    --shadow: none;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0c0e11;
+  --surface: #171a1e;
+  --sunken: #1e2227;
+  --ink: #eef1f4;
+  --ink-2: #9ea8b3;
+  --ink-3: #6f7984;
+  --grid: #2a2f36;
+  --axis: #464d56;
+  --border: rgba(255, 255, 255, 0.1);
+  --elec: #338ced;
+  --gas: #e76624;
+  --elec-wash: rgba(51, 140, 237, 0.16);
+  --gas-wash: rgba(231, 102, 36, 0.18);
+  --elec-tint: #14283f;
+  --elec-ink: #9cc8f8;
+  --gas-tint: #3a1f10;
+  --gas-ink: #f6b08a;
+  --link: #6aabf1;
+  --shadow: none;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 16px/1.55 var(--font);
+}
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: var(--link); text-underline-offset: 2px; }
+a:focus-visible, summary:focus-visible, .chart:focus-visible {
+  outline: 2px solid var(--elec);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+strong { font-weight: 650; }
+
+.wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Masthead */
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.brand svg { width: 22px; height: 22px; flex: none; }
+.updated { color: var(--ink-2); font-size: 14px; }
+
+/* Cards */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 24px;
+  min-width: 0;
+}
+.card h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.sub { color: var(--ink-2); font-size: 14.5px; margin-top: 4px; max-width: 68ch; }
+
+/* Headline figure */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 24px 40px;
+  align-items: center;
+  padding: 28px;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.hero-value {
+  font-size: clamp(48px, 9vw, 76px);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+.hero-value .unit { font-size: 18px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  padding: 5px 12px 5px 9px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.state svg { width: 14px; height: 14px; flex: none; }
+.state.is-up { background: var(--elec-tint); color: var(--elec-ink); }
+.state.is-down { background: var(--gas-tint); color: var(--gas-ink); }
+.state.is-down svg { transform: rotate(180deg); }
+.state.is-flat { background: var(--sunken); color: var(--ink-2); }
+.state.is-flat svg { display: none; }
+.hero-note { color: var(--ink-2); font-size: 14px; margin-top: 12px; }
+.lede { font-size: 18px; line-height: 1.5; text-wrap: pretty; }
+.explain { color: var(--ink-2); font-size: 15px; margin-top: 12px; }
+.notice {
+  background: var(--gas-tint);
+  color: var(--gas-ink);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 14.5px;
+}
+
+/* The four tiles */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tile-label { font-size: 13.5px; font-weight: 600; color: var(--ink-2); line-height: 1.3; }
+.tile-value { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+.tile-value .unit { font-size: 13.5px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); margin-left: 2px; }
+.tile-note { font-size: 13px; color: var(--ink-2); line-height: 1.4; flex: 1; }
+.spark { display: block; width: 100%; max-width: 132px; height: auto; margin-top: 6px; overflow: visible; }
+.spark path { stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: var(--elec); stroke: var(--surface); stroke-width: 2; }
+
+/* Charts */
+.card-head { margin-bottom: 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: var(--ink-2); margin-bottom: 8px; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.key { display: inline-block; flex: none; }
+.key-line { width: 18px; height: 0; border-top: 2.5px solid var(--ink); border-radius: 2px; }
+.key-box { width: 11px; height: 11px; border-radius: 3px; background: var(--ink); }
+.key-elec { border-color: var(--elec); }
+.key-gas { border-color: var(--gas); }
+.key-box.key-elec { background: var(--elec); }
+.key-box.key-gas { background: var(--gas); }
+.chart { position: relative; touch-action: pan-y; border-radius: 8px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.chart text { font: 12px var(--font); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.grid-line { stroke: var(--grid); stroke-width: 1; }
+.axis-line { stroke: var(--axis); stroke-width: 1; }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.line-elec { stroke: var(--elec); }
+.line-gas { stroke: var(--gas); }
+.line-avg { stroke: var(--ink); stroke-width: 1.75; }
+.wash-elec { fill: var(--elec-wash); }
+.wash-gas { fill: var(--gas-wash); }
+.bar-up { fill: var(--elec); }
+.bar-down { fill: var(--gas); }
+.dot { stroke: var(--surface); stroke-width: 2; }
+.dot-elec { fill: var(--elec); }
+.dot-gas { fill: var(--gas); }
+.dot-avg { fill: var(--ink); }
+.cross { stroke: var(--ink-2); stroke-width: 1; }
+.hit { fill: transparent; cursor: crosshair; }
+
+.tip {
+  position: absolute;
+  top: 6px;
+  z-index: 2;
+  min-width: 208px;
+  max-width: min(260px, 80%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.35);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.tip-date { font-weight: 650; margin-bottom: 6px; }
+.tip-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 1px 0; }
+.tip-row dt { display: flex; align-items: center; gap: 7px; color: var(--ink-2); }
+.tip-row dd { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tip-total { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 6px; }
+.tip-total dt { color: var(--ink); }
+.tip-foot { color: var(--ink-2); margin-top: 6px; font-size: 12.5px; }
+.chart-hint { color: var(--ink-2); font-size: 13px; margin-top: 8px; }
+
+/* Findings */
+.findings { display: grid; gap: 12px; margin-top: 16px; }
+.findings li { padding-left: 18px; position: relative; max-width: 78ch; color: var(--ink-2); }
+.findings li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--elec);
+}
+.findings strong { color: var(--ink); }
+
+/* Tables */
+.table-scroll { overflow-x: auto; margin-top: 16px; border: 1px solid var(--border); border-radius: 10px; }
+.table-scroll.tall { max-height: 440px; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: normal;
+  vertical-align: bottom;
+  line-height: 1.3;
+}
+th[scope="row"], thead th:first-child { text-align: left; }
+th[scope="row"] { font-weight: 600; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+details.card > summary {
+  cursor: pointer;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  list-style-position: inside;
+}
+.downloads { color: var(--ink-2); font-size: 14.5px; margin-top: 12px; }
+
+/* Method */
+.method { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; margin-top: 18px; }
+.method h3 { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+.method p, .method li { color: var(--ink-2); font-size: 15px; }
+.method p + p { margin-top: 10px; }
+.method ul { display: grid; gap: 8px; }
+.method li { padding-left: 16px; position: relative; }
+.method li::before { content: ""; position: absolute; left: 0; top: 0.7em; width: 6px; height: 2px; background: var(--ink-3); }
+.formula {
+  font: 13.5px/1.7 var(--mono);
+  background: var(--sunken);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+  color: var(--ink);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-width: 80ch; padding: 4px 2px 0; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  th, td { padding: 8px 10px; font-size: 13.5px; }
+  .line-avg { stroke-width: 1.5; }
+  .hero { grid-template-columns: minmax(0, 1fr); padding: 22px; }
+  .method { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 18px; }
+  .lede { font-size: 17px; }
+}
+@media (max-width: 380px) {
+  .tile-value { font-size: 22px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <h1 class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#257de0"/><path d="M5 21l6-7 5 4 6-9 5 5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      UK Energy Price Tracker
+    </h1>
+    <p class="updated">Prices up to <time datetime="{{LATEST_ISO}}">{{LATEST_DATE}}</time>. Updates itself every day.</p>
+  </header>
+
+  {{STALE_NOTICE}}
+
+  <section class="card hero" aria-labelledby="hero-title">
+    <div>
+      <h2 id="hero-title" class="eyebrow">Clean spark spread, {{LATEST_DATE}}</h2>
+      <p class="hero-value">{{HERO_VALUE}}<span class="unit">per MWh</span></p>
+      <p class="state {{STATE_CLASS}}">
+        <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M7 2.5l5 8H2z" fill="currentColor"/></svg>
+        {{STATE_TEXT}}
+      </p>
+      <p class="hero-note">{{DAYS_IN_30}}-day average {{HERO_AVG_30}}. Average over all {{DAY_COUNT}} days {{HERO_AVG_ALL}}.</p>
+    </div>
+    <div>
+      <p class="lede">{{HERO_SENTENCE}}</p>
+      <p class="explain">The <strong>clean spark spread</strong> is the price of electricity minus the cost of making it from gas: the gas burned plus the carbon emitted. Above zero, a gas plant is worth running. Below zero, it loses money on every unit it sells.</p>
+    </div>
+  </section>
+
+  <section class="tiles" aria-label="Latest prices, {{LATEST_DATE}}">
+    {{TILES}}
+  </section>
+
+  <section class="card" aria-labelledby="prices-title">
+    <div class="card-head">
+      <h2 id="prices-title">Electricity price against the cost of making it from gas</h2>
+      <p class="sub">£ per MWh, one point a day. The gap between the two lines is the clean spark spread.</p>
+    </div>
+    <ul class="legend">
+      <li><span class="key key-line key-elec"></span>Electricity price</li>
+      <li><span class="key key-line key-gas"></span>Cost of 1 MWh made from gas (gas burned plus carbon)</li>
+    </ul>
+    <div class="chart" id="chart-prices" tabindex="0" role="group" aria-label="Line chart of the daily electricity price and the cost of making electricity from gas, {{FIRST_DATE}} to {{LATEST_DATE}}. Use the left and right arrow keys to read each day. The same figures are in the table further down.">
+      <noscript><img src="share.png" width="1200" height="630" alt="Line chart of the daily electricity price against the cost of making electricity from gas."></noscript>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="spread-title">
+    <div class="card-head">
+      <h2 id="spread-title">Clean spark spread, day by day</h2>
+      <p class="sub">£ per MWh. A bar above the line means electricity sold for more than the gas and carbon cost that day. A bar below means it sold for less.</p>
+    </div>
+    <ul class="legend">
+      <li><span class="key key-box key-elec"></span>Above zero: in the money</li>
+      <li><span class="key key-box key-gas"></span>Below zero: out of the money</li>
+      <li><span class="key key-line"></span>7-day average</li>
+    </ul>
+    <div class="chart" id="chart-spread" tabindex="0" role="group" aria-label="Bar chart of the clean spark spread for each day, {{FIRST_DATE}} to {{LATEST_DATE}}, with a 7-day average line. Use the left and right arrow keys to read each day. The same figures are in the table further down."></div>
+    <p class="chart-hint">Point at either chart, or tap it, to read one day.</p>
+  </section>
+
+  <section class="card" aria-labelledby="findings-title">
+    <h2 id="findings-title">What the data shows so far</h2>
+    <p class="sub">{{DAY_COUNT}} days, from {{FIRST_DATE}} to {{LATEST_DATE}}. These lines are written by the program from the figures, so they change as new prices arrive.</p>
+    <ul class="findings">
+      {{FINDINGS}}
+    </ul>
+  </section>
+
+  <section class="card" aria-labelledby="months-title">
+    <h2 id="months-title">Month by month</h2>
+    <p class="sub">Averages in £ per MWh.</p>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col">Days</th>
+            <th scope="col">Electricity</th>
+            <th scope="col">Gas</th>
+            <th scope="col">Spark spread</th>
+            <th scope="col">Clean spark spread</th>
+            <th scope="col">Days below zero</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{MONTHLY_ROWS}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="card">
+    <summary>Every day in a table</summary>
+    <div class="table-scroll tall">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            <th scope="col">Electricity, £/MWh</th>
+            <th scope="col">Gas, p/kWh</th>
+            <th scope="col">Cost from gas, £/MWh</th>
+            <th scope="col">Spark spread</th>
+            <th scope="col">Clean spark spread</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{DAILY_ROWS}}
+        </tbody>
+      </table>
+    </div>
+    <!--pages-only-->
+    <p class="downloads">Take the figures with you: <a href="prices.csv" download>prices.csv</a> for a spreadsheet, or <a href="data.json" download>data.json</a>.</p>
+    <!--/pages-only-->
+  </details>
+
+  <section class="card" aria-labelledby="method-title">
+    <h2 id="method-title">How the numbers are worked out</h2>
+    <div class="method">
+      <div>
+        <h3>The sum</h3>
+        <pre class="formula">cost of 1 MWh from gas
+  = gas price ÷ efficiency + carbon cost
+
+clean spark spread
+  = electricity price − that cost</pre>
+        <p>On {{LATEST_DATE}} electricity was {{EXAMPLE_ELECTRICITY}} per MWh and gas was {{EXAMPLE_GAS}} per MWh. A plant that is {{EFFICIENCY}} efficient burns {{GAS_PER_MWH}} MWh of gas for each MWh of electricity, so the gas cost {{EXAMPLE_GAS_COST}}. Carbon added {{CARBON_COST}}, which makes {{EXAMPLE_COST}}.</p>
+        <p>{{EXAMPLE_ELECTRICITY}} minus {{EXAMPLE_COST}} gives a clean spark spread of <strong>{{EXAMPLE_CLEAN}}</strong>. Each figure is rounded to the nearest penny, so a sum can be a penny out.</p>
+      </div>
+      <div>
+        <h3>What is assumed</h3>
+        <ul>
+          <li>Every plant is {{EFFICIENCY}} efficient. Real plants differ, and a more efficient one keeps more.</li>
+          <li>Carbon costs {{CARBON_PRICE}} a tonne on every day: the UK ETS price on {{UK_ETS_DATE}} ({{UK_ETS_PRICE}}) plus Carbon Price Support ({{CARBON_SUPPORT}}). The real UK ETS price moves daily, so other days are approximate.</li>
+          <li>Burning 1 MWh of gas releases {{EMISSIONS}} tonnes of CO₂e, from the UK Government conversion factors for 2026.</li>
+          <li>A gas day runs from 05:00 to 05:00 and an electricity day from midnight to midnight. Prices with the same date are paired.</li>
+          <li>Staff, maintenance, start-up and network costs are left out, so a positive spread is not the same as profit.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Where the prices come from</h3>
+        <ul>
+          <li>Electricity: the Market Index Price for each half hour, from <a href="https://bmrs.elexon.co.uk/">Elexon’s Insights Solution</a>. The 48 half hours of a day become one price with a volume-weighted average, so busier half hours count for more.</li>
+          <li>Gas: the System Average Price for each gas day, from the <a href="https://data.nationalgas.com/">National Gas data portal</a>.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>How it keeps itself up to date</h3>
+        <p>A Python program runs on GitHub’s computers every morning. It fetches the last seven days of prices, so a missed run or a corrected price is put right the next day. It saves them in a small SQLite database, then rebuilds this page from that database. Nobody edits the page by hand.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Built by Ibrahim U., a first-year BSc Economics student at the University of Surrey, using Python, SQLite, GitHub Actions and Claude Code.{{REPO_LINK}}</p>
+    <p>Contains BMRS data © Elexon Limited copyright and database right {{YEAR}}. Gas prices from National Gas Transmission. For learning, not for trading decisions.</p>
+    <p>Page built {{BUILT_AT}}.</p>
+  </footer>
+
+  <p class="sr-only" aria-live="polite" id="chart-live"></p>
+</div>
+
+<script type="application/json" id="tracker-data">{{DATA_JSON}}</script>
+<script>
+(function () {
+  "use strict";
+  var raw = document.getElementById("tracker-data");
+  if (!raw) return;
+  var D = JSON.parse(raw.textContent);
+  var n = D.days.length;
+  if (!n) return;
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dates = D.days.map(function (s) { return new Date(s + "T00:00:00Z"); });
+  var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function dayText(d) {
+    return WEEKDAYS[d.getUTCDay()] + " " + d.getUTCDate() + " " + MONTHS[d.getUTCMonth()] + " " + d.getUTCFullYear();
+  }
+  var live = document.getElementById("chart-live");
+  var charts = [];
+  var current = null;      // which day is being read, as a position in the lists
+  var uid = 0;
+
+  function svg(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function html(name, cls, text, parent) {
+    var e = document.createElement(name);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function money(v, signed) {
+    var s = "£" + Math.abs(v).toFixed(2);
+    // \u2060 is an invisible "no line break here": it keeps the sign next to its number.
+    if (v < -0.004) return "\u2212\u2060" + s;
+    return signed && v > 0.004 ? "+\u2060" + s : s;
+  }
+  function axisMoney(v) { return (v < 0 ? "\u2212£" : "£") + Math.abs(v); }
+  function niceStep(span, target) {
+    var rough = span / target;
+    var mag = Math.pow(10, Math.floor(Math.log(rough) / Math.LN10));
+    var norm = rough / mag;
+    return (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
+  }
+  function extent(lists) {
+    var lo = Infinity, hi = -Infinity;
+    lists.forEach(function (list) {
+      list.forEach(function (v) { if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; } });
+    });
+    return [lo, hi];
+  }
+  function linePath(values, x, y) {
+    var d = "", started = false;
+    values.forEach(function (v, i) {
+      if (v == null) return;
+      d += (started ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1);
+      started = true;
+    });
+    return d;
+  }
+
+  // The frame every chart shares: size, scales, gridlines and axis labels.
+  function frame(chart) {
+    var box = chart.el;
+    var W = Math.max(280, Math.round(box.clientWidth));
+    var small = W < 520;
+    var H = small ? chart.heights[0] : chart.heights[1];
+    var m = { t: 12, r: 10, b: 26, l: small ? 42 : 50 };
+    var plotW = W - m.l - m.r, plotH = H - m.t - m.b;
+
+    var range = chart.range();
+    var step = niceStep(range[1] - range[0], small ? 3 : 4);
+    var lo = Math.floor(range[0] / step) * step;
+    var hi = Math.ceil(range[1] / step) * step;
+    var band = plotW / n;
+    var x = function (i) { return m.l + (i + 0.5) * band; };
+    var y = function (v) { return m.t + (hi - v) / (hi - lo) * plotH; };
+
+    if (chart.svg) box.removeChild(chart.svg);
+    var root = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, "aria-hidden": "true", focusable: "false" });
+    box.insertBefore(root, box.firstChild);
+    chart.svg = root;
+
+    for (var v = lo; v <= hi + step / 1e6; v += step) {
+      var tick = Math.round(v * 1e6) / 1e6;
+      svg("line", { x1: m.l, x2: W - m.r, y1: y(tick), y2: y(tick), "class": tick === 0 ? "axis-line" : "grid-line" }, root);
+      var label = svg("text", { x: m.l - 8, y: y(tick) + 4, "text-anchor": "end" }, root);
+      label.textContent = axisMoney(tick);
+    }
+    // One label at the start of each month, skipped if it would crowd the last one.
+    var lastLabelX = -Infinity;
+    dates.forEach(function (d, i) {
+      if (d.getUTCDate() !== 1) return;
+      var px = x(i) - band / 2;
+      if (px - lastLabelX < 38) return;
+      lastLabelX = px;
+      svg("line", { x1: px, x2: px, y1: H - m.b, y2: H - m.b + 5, "class": "axis-line" }, root);
+      var name = MONTHS[d.getUTCMonth()] + (d.getUTCMonth() === 0 ? " " + d.getUTCFullYear() : "");
+      // Near the right-hand edge the label sits to the left of its tick, so it stays inside the chart.
+      var fits = px + 4 + name.length * 7.5 <= W;
+      var t = svg("text", { x: fits ? px + 4 : px - 4, y: H - 6, "text-anchor": fits ? "start" : "end" }, root);
+      t.textContent = name;
+    });
+
+    return { root: root, W: W, H: H, m: m, plotW: plotW, plotH: plotH, band: band, x: x, y: y, lo: lo, hi: hi };
+  }
+
+  function drawPrices(chart) {
+    var f = frame(chart), x = f.x, y = f.y, root = f.root;
+    var top = f.m.t, bottom = f.H - f.m.b;
+    var first = x(0).toFixed(1), last = x(n - 1).toFixed(1);
+    var costLine = linePath(D.cost, x, y);
+    var elecLine = linePath(D.electricity, x, y);
+    var backwards = "";
+    for (var i = n - 1; i >= 0; i--) backwards += "L" + x(i).toFixed(1) + "," + y(D.cost[i]).toFixed(1);
+    var gap = elecLine + backwards + "Z";           // the area between the two lines
+
+    var id = "clip" + (++uid);
+    var defs = svg("defs", {}, root);
+    svg("path", { d: costLine + "L" + last + "," + top + "L" + first + "," + top + "Z" }, svg("clipPath", { id: id + "up" }, defs));
+    svg("path", { d: costLine + "L" + last + "," + bottom + "L" + first + "," + bottom + "Z" }, svg("clipPath", { id: id + "down" }, defs));
+    svg("path", { d: gap, "class": "wash-elec", "clip-path": "url(#" + id + "up)" }, root);
+    svg("path", { d: gap, "class": "wash-gas", "clip-path": "url(#" + id + "down)" }, root);
+
+    svg("line", { x1: f.m.l, x2: f.W - f.m.r, y1: bottom, y2: bottom, "class": "axis-line" }, root);
+    svg("path", { d: costLine, "class": "line line-gas" }, root);
+    svg("path", { d: elecLine, "class": "line line-elec" }, root);
+    svg("circle", { cx: x(n - 1), cy: y(D.cost[n - 1]), r: 4, "class": "dot dot-gas" }, root);
+    svg("circle", { cx: x(n - 1), cy: y(D.electricity[n - 1]), r: 4, "class": "dot dot-elec" }, root);
+
+    chart.marks = function (i) {
+      return [
+        { cy: y(D.cost[i]), cls: "dot dot-gas" },
+        { cy: y(D.electricity[i]), cls: "dot dot-elec" }
+      ];
+    };
+    finish(chart, f);
+  }
+
+  function drawSpread(chart) {
+    var f = frame(chart), x = f.x, y = f.y, root = f.root;
+    var zero = y(0);
+    var w = Math.min(24, Math.max(1, f.band - 2));     // 2px of air between bars
+    D.clean.forEach(function (v, i) {
+      var tip = y(v), h = Math.max(Math.abs(tip - zero), 0.75);
+      var left = x(i) - w / 2, up = v >= 0;
+      var r = w >= 6 ? Math.min(4, h) : 0;             // round the far end only
+      var d;
+      if (!r) {
+        d = "M" + left + "," + zero + "h" + w + "v" + (up ? -h : h) + "h" + (-w) + "Z";
+      } else if (up) {
+        d = "M" + left + "," + zero + "V" + (tip + r) + "q0," + (-r) + " " + r + "," + (-r) +
+            "h" + (w - 2 * r) + "q" + r + ",0 " + r + "," + r + "V" + zero + "Z";
+      } else {
+        d = "M" + left + "," + zero + "V" + (tip - r) + "q0," + r + " " + r + "," + r +
+            "h" + (w - 2 * r) + "q" + r + ",0 " + r + "," + (-r) + "V" + zero + "Z";
+      }
+      svg("path", { d: d, "class": up ? "bar-up" : "bar-down" }, root);
+    });
+    svg("line", { x1: f.m.l, x2: f.W - f.m.r, y1: zero, y2: zero, "class": "axis-line" }, root);
+    svg("path", { d: linePath(D.clean_avg7, x, y), "class": "line line-avg" }, root);
+
+    chart.marks = function (i) {
+      var out = [{ cy: y(D.clean[i]), cls: "dot " + (D.clean[i] >= 0 ? "dot-elec" : "dot-gas") }];
+      if (D.clean_avg7[i] != null) out.push({ cy: y(D.clean_avg7[i]), cls: "dot dot-avg" });
+      return out;
+    };
+    finish(chart, f);
+  }
+
+  // The parts added on top of every chart: the hover line and the pointer area.
+  function finish(chart, f) {
+    chart.f = f;
+    chart.hover = svg("g", { visibility: "hidden" }, f.root);
+    chart.cross = svg("line", { y1: f.m.t, y2: f.H - f.m.b, "class": "cross" }, chart.hover);
+    chart.dots = svg("g", {}, chart.hover);
+    var hit = svg("rect", { x: f.m.l, y: 0, width: f.plotW, height: f.H, "class": "hit" }, f.root);
+
+    function indexAt(evt) {
+      var r = f.root.getBoundingClientRect();
+      var px = (evt.clientX - r.left) * (f.W / r.width);
+      return Math.max(0, Math.min(n - 1, Math.floor((px - f.m.l) / f.band)));
+    }
+    hit.addEventListener("pointermove", function (e) { show(indexAt(e), chart, false); });
+    hit.addEventListener("pointerdown", function (e) { show(indexAt(e), chart, false); });
+    hit.addEventListener("pointerleave", function (e) { if (e.pointerType !== "touch") clear(); });
+    if (current != null) show(current, chart.tipOpen ? chart : null, false);
+  }
+
+  function fillTip(chart, i) {
+    var tip = chart.tip;
+    while (tip.firstChild) tip.removeChild(tip.firstChild);
+    html("p", "tip-date", dayText(dates[i]), tip);
+    var list = html("dl", "", null, tip);
+    function row(label, value, keyClass, extra) {
+      var r = html("div", "tip-row" + (extra ? " " + extra : ""), null, list);
+      var dt = html("dt", "", null, r);
+      if (keyClass) html("span", "key key-line " + keyClass, null, dt);
+      dt.appendChild(document.createTextNode(label));
+      html("dd", "", value, r);
+    }
+    row("Electricity", money(D.electricity[i]), "key-elec");
+    row("Cost from gas", money(D.cost[i]), "key-gas");
+    row("Clean spark spread", money(D.clean[i], true), "", "tip-total");
+    var foot = "Gas " + D.gas_p[i].toFixed(2) + "p/kWh";
+    if (D.clean_avg7[i] != null) foot += " \u00b7 7-day average " + money(D.clean_avg7[i], true);
+    html("p", "tip-foot", foot, tip);
+  }
+
+  function show(i, source, announce) {
+    current = i;
+    charts.forEach(function (chart) {
+      if (!chart.f) return;
+      var cx = chart.f.x(i);
+      chart.cross.setAttribute("x1", cx);
+      chart.cross.setAttribute("x2", cx);
+      while (chart.dots.firstChild) chart.dots.removeChild(chart.dots.firstChild);
+      chart.marks(i).forEach(function (mk) { svg("circle", { cx: cx, cy: mk.cy, r: 4.5, "class": mk.cls }, chart.dots); });
+      chart.hover.setAttribute("visibility", "visible");
+      var open = chart === source;
+      chart.tipOpen = open;
+      chart.tip.hidden = !open;
+      if (open) {
+        fillTip(chart, i);
+        // On a narrow screen the readout sits above the chart, so it never covers the day being read.
+        var above = chart.f.W < 520;
+        chart.tip.style.top = above ? "auto" : "6px";
+        chart.tip.style.bottom = above ? "calc(100% + 6px)" : "auto";
+        var scale = chart.el.clientWidth / chart.f.W;
+        var px = cx * scale, tw = chart.tip.offsetWidth, room = chart.el.clientWidth;
+        var left = px + 14;
+        if (left + tw > room) left = px - 14 - tw;
+        chart.tip.style.left = Math.max(0, Math.min(left, room - tw)) + "px";
+      }
+    });
+    if (announce && live) {
+      live.textContent = dayText(dates[i]) + ". Electricity " + money(D.electricity[i]) +
+        ", cost from gas " + money(D.cost[i]) + ", clean spark spread " + money(D.clean[i], true) + " per megawatt-hour.";
+    }
+  }
+
+  function clear() {
+    current = null;
+    charts.forEach(function (chart) {
+      if (chart.hover) chart.hover.setAttribute("visibility", "hidden");
+      chart.tip.hidden = true;
+      chart.tipOpen = false;
+    });
+  }
+
+  function addChart(id, heights, range, draw) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var chart = { el: el, heights: heights, range: range, draw: draw, tip: html("div", "tip", null, el) };
+    chart.tip.hidden = true;
+    charts.push(chart);
+    el.addEventListener("keydown", function (e) {
+      var i = current == null ? n - 1 : current;
+      if (e.key === "ArrowLeft") i = Math.max(0, i - 1);
+      else if (e.key === "ArrowRight") i = Math.min(n - 1, i + 1);
+      else if (e.key === "Home") i = 0;
+      else if (e.key === "End") i = n - 1;
+      else if (e.key === "Escape") { clear(); return; }
+      else return;
+      e.preventDefault();
+      show(i, chart, true);
+    });
+    el.addEventListener("focus", function () {
+      if (el.matches(":focus-visible")) show(current == null ? n - 1 : current, chart, true);
+    });
+    el.addEventListener("blur", clear);
+  }
+
+  addChart("chart-prices", [240, 320], function () {
+    var e = extent([D.electricity, D.cost]);
+    return [0, e[1]];
+  }, drawPrices);
+  addChart("chart-spread", [200, 250], function () {
+    var e = extent([D.clean]);
+    return [Math.min(0, e[0]), Math.max(0, e[1])];
+  }, drawSpread);
+
+  function drawAll() { charts.forEach(function (chart) { chart.draw(chart); }); }
+  drawAll();
+
+  // Redraw when the page changes width, so the charts always fit.
+  var lastWidth = charts.map(function (c) { return c.el.clientWidth; }).join();
+  var timer;
+  function resized() {
+    var w = charts.map(function (c) { return c.el.clientWidth; }).join();
+    if (w === lastWidth) return;
+    lastWidth = w;
+    clearTimeout(timer);
+    timer = setTimeout(drawAll, 60);
+  }
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(resized);
+    charts.forEach(function (c) { ro.observe(c.el); });
+  } else {
+    window.addEventListener("resize", resized);
+  }
+  // A tap away from the charts closes the readout on touch screens.
+  document.addEventListener("pointerdown", function (e) {
+    if (!charts.some(function (c) { return c.el.contains(e.target); })) clear();
+  });
+})();
+</script>
+</body>
+</html>

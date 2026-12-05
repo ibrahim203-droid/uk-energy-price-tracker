@@ -1,2 +1,4 @@
 __pycache__/
 .pytest_cache/
+# The website is rebuilt from the database each time, so it is not saved here.
+site/

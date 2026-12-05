@@ -7,7 +7,12 @@ It downloads two wholesale prices and works out the spark spread (roughly
 what a gas power station earns). It also works out the clean spark spread
 (the same, after paying for carbon emissions). It saves everything in a small
 database file and draws it all on one chart. A GitHub Actions workflow runs
-it automatically every day and saves the new data and chart back here.
+it automatically every day, saves the new data and chart back here, and
+rebuilds the website.
+
+**Live website:** <https://ibrahim203-droid.github.io/uk-energy-tracker/>
+shows the latest prices, two charts you can point at, and the figures month
+by month. It is rebuilt every day.
 
 ## Quick start
 
@@ -19,6 +24,9 @@ python tracker.py --days 90
 This creates `energy_prices.db` (the database) and `prices.png` (the chart).
 Run it again any time: new days get added and existing days are updated, never
 duplicated.
+
+To build the website on your own computer, run `python build_site.py` and
+open `site/index.html` in a browser.
 
 ![Latest chart](prices.png)
 
@@ -48,7 +56,9 @@ same carbon price (£80.97/t) for every day. All figures are averages in £/MWh.
   (£33.78, spark spread −£100.32). The dearest was Monday 9 November
   (£290.45, spark spread +£145.57).
 
-These numbers are a snapshot. The chart above updates every day.
+These numbers are a snapshot. The chart above updates every day, and the
+[website](https://ibrahim203-droid.github.io/uk-energy-tracker/) works the
+same figures out again from the latest data.
 
 ## What the two prices are
 
@@ -181,8 +191,10 @@ the top of `tracker.py`, under "Carbon settings":
 | Carbon Price Support | £18.00/t | Set for 2026-27 in the Autumn Budget 2024, kept for 2027-28 in the Autumn Budget 2025 ([Deloitte summary](https://taxscape.deloitte.com/measures-autumn-budget-2024/climate-change-levy-and-carbon-price-support.aspx); see the Budget documents on gov.uk). | Each Budget. The government has announced it ends from April 2028; set it to 0 then. |
 | Gas emissions factor | 0.18231 t CO₂e per MWh | UK Government "Greenhouse gas reporting: conversion factors 2026" (DESNZ, on gov.uk): Fuels > Natural gas > kWh (Gross CV). | Each June |
 
-To update the carbon price, change the two numbers in
-`CARBON_PRICE_GBP_PER_TONNE = 62.97 + 18.00`.
+To update the carbon price, change `UK_ETS_PRICE_GBP_PER_TONNE` and the
+date beside it, `UK_ETS_PRICE_DATE`. Carbon Price Support has its own line,
+`CARBON_PRICE_SUPPORT_GBP_PER_TONNE`. The website quotes all three, so it
+always says which carbon price it used.
 
 These figures came from web search results on 20 October 2026. The official
 pages (gov.uk, ICE) couldn't be opened from the computer this was built on.
@@ -228,15 +240,18 @@ doesn't need to be on.
 4. It saves the updated `energy_prices.db` and `prices.png` back into the
    repository as a new commit by "github-actions[bot]". The chart at the
    top of this README updates with it.
+5. It runs `python build_site.py` and publishes the result with GitHub
+   Pages. See "The website" below.
 
 **Running it by hand:** open the repository on GitHub, click the **Actions**
 tab, choose **Daily price update** on the left, then click **Run workflow**
 and **Run workflow** again. After a minute or two you'll see a green tick
 and a new commit.
 
-**Status:** it has run every day since 20 October 2026. Each run adds a
-commit by "github-actions[bot]" called "Daily price update for" the date it
-fetched up to.
+**Status:** it has run on 46 of the 47 days from 20 October to 5 December
+2026. GitHub skipped 1 December, and the next morning's run filled in the
+missing day. Each run adds a commit by "github-actions[bot]" called "Daily
+price update for" the date it fetched up to.
 
 Good to know:
 
@@ -250,6 +265,29 @@ Good to know:
   to turn it back on.
 - The carbon settings in `tracker.py` don't update themselves. Change them
   by hand when the prices move.
+
+## The website
+
+`build_site.py` turns the database into a small website in a folder called
+`site`. It never goes to the internet: it only reads `energy_prices.db`.
+
+1. It reads every day from the database and works out the cost of making
+   1 MWh of electricity from gas (the gas burned plus the carbon).
+2. It works out the figures the page quotes: the latest day, 30-day
+   averages, the month-by-month table, and how many days were above zero.
+3. It fills in the blanks in `site_template.html`. Blanks look like
+   `{{HERO_VALUE}}`. The template holds the page's layout, colours and the
+   small program that draws the two charts in the visitor's browser.
+4. It also writes `data.json` and `prices.csv` (the figures, for anyone who
+   wants them) and `share.png` (the picture shown when the link is shared).
+
+The page is "static": plain files with no server program behind them. The
+workflow hands the `site` folder to GitHub Pages, which serves it at the
+address above. In the repository's settings, under Pages, the source is set
+to "GitHub Actions".
+
+The sentences under "What the data shows so far" on the page are written by
+`build_site.py` from the figures, so they change as new prices arrive.
 
 ## Checked against live data
 
@@ -290,3 +328,16 @@ from the real responses, to check the averaging (including ignoring repeated
 half hours), the CSV reading, the unit conversion, the spark spread
 (including days missing a price, and a different efficiency), the carbon
 cost and clean spark spread, the database and the chart.
+
+`test_site.py` checks the website builder the same way: it makes a six-day
+database with made-up prices, then checks the averages, the month table, the
+wording of dates and money, and that every blank in the page gets filled.
+
+## About
+
+Built by Ibrahim U., a first-year BSc Economics student at the University of
+Surrey, using Python, SQLite, GitHub Actions and Claude Code.
+
+Contains BMRS data © Elexon Limited copyright and database right 2026. Gas
+prices come from National Gas Transmission's data portal. This is a learning
+project, not trading advice.

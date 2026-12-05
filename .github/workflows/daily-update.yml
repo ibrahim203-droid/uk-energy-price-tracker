@@ -1,5 +1,6 @@
-# Runs the tracker every morning and saves the updated database and chart
-# back into the repository. See "Daily automatic updates" in README.md.
+# Runs the tracker every morning, saves the updated database and chart back
+# into the repository, then rebuilds the website and publishes it.
+# See "Daily automatic updates" and "The website" in README.md.
 name: Daily price update
 
 on:
@@ -9,10 +10,20 @@ on:
     - cron: "17 6 * * *"
   # Adds a "Run workflow" button on the Actions tab for running it by hand.
   workflow_dispatch:
+  # Also runs when the program or the page design changes, so the website
+  # shows the change straight away instead of the next morning.
+  push:
+    branches: [main]
+    paths:
+      - "tracker.py"
+      - "build_site.py"
+      - "site_template.html"
+      - ".github/workflows/daily-update.yml"
 
-# Lets the workflow commit and push to this repository.
 permissions:
-  contents: write
+  contents: write   # save the database and chart back into this repository
+  pages: write      # publish the website with GitHub Pages
+  id-token: write   # lets GitHub Pages check the website came from this workflow
 
 # Never run two updates at once.
 concurrency:
@@ -52,3 +63,28 @@ jobs:
             git pull --rebase
             git push
           fi
+
+      # The prices are saved by now, so if anything below goes wrong the data
+      # is still safe and only the website waits until the next run.
+      - name: Find the website's address
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build the website
+        run: python build_site.py --url "${{ steps.pages.outputs.base_url }}"
+
+      - name: Hand the website to GitHub Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  publish:
+    needs: update
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the website
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -66,7 +66,10 @@ EFFICIENCY = 0.5
 #     https://taxscape.deloitte.com/measures-autumn-budget-2024/climate-change-levy-and-carbon-price-support.aspx).
 #     The government has announced it will end from April 2028; set it to 0
 #     then.
-CARBON_PRICE_GBP_PER_TONNE = 62.97 + 18.00
+UK_ETS_PRICE_GBP_PER_TONNE = 62.97
+UK_ETS_PRICE_DATE = "16 October 2026"  # the day that UK ETS price is from
+CARBON_PRICE_SUPPORT_GBP_PER_TONNE = 18.00
+CARBON_PRICE_GBP_PER_TONNE = UK_ETS_PRICE_GBP_PER_TONNE + CARBON_PRICE_SUPPORT_GBP_PER_TONNE
 
 # Tonnes of CO2 (strictly CO2e: all greenhouse gases) released by burning
 # 1 MWh of natural gas. 0.18231 kg CO2e per
