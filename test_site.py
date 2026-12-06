@@ -125,6 +125,24 @@ def test_some_days_without_a_daytime_price(tmp_path):
     assert build_site.chart_data(rows)["clean_day"][3:] == [None, None, None]
 
 
+def test_daytime_months_sentence():
+    def month(number, clean, daytime, year=2026):
+        return {"year": year, "month": number, "clean": clean, "clean_daytime": daytime}
+    mixed = [month(8, -2.0, -14.0), month(9, -28.0, -40.0), month(10, -20.6, -18.6), month(11, 25.0, 40.0)]
+    assert build_site.daytime_months_sentence(mixed) == (
+        " The daytime figure was the lower of the two in August and September "
+        "and the higher in October and November.")
+    assert build_site.daytime_months_sentence(mixed[2:]) == (
+        " The daytime figure was the higher of the two in every month.")
+    # Months with no daytime price are left out, and one month alone says nothing.
+    assert build_site.daytime_months_sentence([month(7, 1.0, None), month(8, 1.0, 2.0)]) == ""
+    # Across two years the year is given, so "December" is not ambiguous.
+    two_years = [month(12, 5.0, 9.0, 2026), month(1, 5.0, 1.0, 2027)]
+    assert build_site.daytime_months_sentence(two_years) == (
+        " The daytime figure was the lower of the two in January 2027 and the higher in December 2026.")
+    assert build_site.join_words(["July", "August", "September"]) == "July, August and September"
+
+
 def test_last_seven_days_and_weekends():
     """summary() compares the newest 7 days with the 7 before, and weekends with weekdays."""
     def row(day, clean):
@@ -192,7 +210,7 @@ def test_build_writes_the_site(tmp_path):
     # No daytime prices in this database: the lists are there but empty, the
     # extra line under the headline is left out and the tables say "n/a".
     assert data["clean_day"] == [None] * 6
-    assert "Daytime hours only" not in page and "Daytime hours pay" not in page
+    assert "Daytime hours only" not in page and "The daytime hours have" not in page
     assert "<td>n/a</td>" in page
 
     with open(out / "prices.csv", newline="", encoding="utf-8") as f:
@@ -213,7 +231,8 @@ def test_build_with_daytime_prices(tmp_path):
     sign = build_site.NO_BREAK
     # 3 Feb: daytime £160 minus the £129.52 cost.
     assert f"Daytime hours only, 07:00 to 19:00: +{sign}£30.48." in page
-    assert "Daytime hours pay better." in page
+    assert "The daytime hours have paid better." in page
+    assert "The daytime figure was the higher of the two in every month." in page
     assert "On 2 of the 3 days when the whole day was below zero" in page
     assert "<td>n/a</td>" not in page
     assert 'id="spread-switch"' in page

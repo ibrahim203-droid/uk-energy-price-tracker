@@ -357,18 +357,19 @@ def findings_html(s: dict, months: list[dict]) -> str:
 
     d = s["daytime"]
     if d is not None:
-        better = ("pay better" if round(d["average"], 2) > round(d["all_day_average"], 2) else
-                  "pay worse" if round(d["average"], 2) < round(d["all_day_average"], 2) else "pay the same")
+        better = ("paid better" if round(d["average"], 2) > round(d["all_day_average"], 2) else
+                  "paid worse" if round(d["average"], 2) < round(d["all_day_average"], 2) else "paid the same")
         # Say how many days are being compared only when some days have no daytime price.
         over = "" if d["days"] == n else f" over the {d['days']} days that have a daytime price"
-        rest = (f"Counting only 07:00 to 19:00, when gas plants do most of their running, the clean spark "
-                f"spread has averaged {gbp(d['average'], signed=True)}{over}, against "
+        rest = (f"Counting only 07:00 to 19:00, which the power market calls the peak hours on weekdays, "
+                f"the clean spark spread has averaged {gbp(d['average'], signed=True)}{over}, against "
                 f"{gbp(d['all_day_average'], signed=True)} across the whole day.")
+        rest += daytime_months_sentence(months)
         if d["below_zero_all_day"]:
             days_word = "day" if d["below_zero_all_day"] == 1 else "days"
             rest += (f" On {d['rescued_days']} of the {d['below_zero_all_day']} {days_word} when the whole "
                      "day was below zero, the daytime hours were still above it.")
-        items.append((f"Daytime hours {better}.", rest))
+        items.append((f"The daytime hours have {better}.", rest))
 
     if s["weekend_electricity"] is not None and s["weekday_electricity"] is not None:
         cheaper = "cheaper" if s["weekend_electricity"] < s["weekday_electricity"] else "dearer"
@@ -382,6 +383,35 @@ def findings_html(s: dict, months: list[dict]) -> str:
     return "".join(
         f"<li><strong>{html.escape(lead)}</strong> {html.escape(rest)}</li>" for lead, rest in items
     )
+
+
+def join_words(words: list[str]) -> str:
+    """["July", "August", "September"] -> "July, August and September"."""
+    if len(words) <= 1:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def daytime_months_sentence(months: list[dict]) -> str:
+    """Say in which months the daytime spread beat the all-day one and in
+    which it fell short. This only reports what the figures show: the
+    daytime hours are not the dearer ones in every season."""
+    months = [m for m in months if m["clean_daytime"] is not None]
+    # Give the year as well only when the months come from more than one year.
+    several_years = len({m["year"] for m in months}) > 1
+    def names(group):
+        return join_words([calendar.month_name[m["month"]] + (f" {m['year']}" if several_years else "")
+                           for m in group])
+    higher = [m for m in months if round(m["clean_daytime"], 2) > round(m["clean"], 2)]
+    lower = [m for m in months if round(m["clean_daytime"], 2) < round(m["clean"], 2)]
+    if higher and lower:
+        return (f" The daytime figure was the lower of the two in {names(lower)} "
+                f"and the higher in {names(higher)}.")
+    if higher and len(months) > 1:
+        return " The daytime figure was the higher of the two in every month."
+    if lower and len(months) > 1:
+        return " The daytime figure was the lower of the two in every month."
+    return ""
 
 
 def monthly_table_html(months: list[dict]) -> str:

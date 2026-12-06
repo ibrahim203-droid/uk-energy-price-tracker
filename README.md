@@ -6,9 +6,8 @@ spread.
 It downloads two wholesale prices and works out the spark spread (roughly
 what a gas power station earns). It also works out the clean spark spread
 (the same, after paying for carbon emissions), for the whole day and for the
-daytime hours alone (07:00 to 19:00), when gas plants do most of their
-running. It saves everything in a small database file and draws it all on one
-chart. A GitHub Actions workflow runs
+daytime hours alone (07:00 to 19:00). It saves everything in a small database
+file and draws it all on one chart. A GitHub Actions workflow runs
 it automatically every day, saves the new data and chart back here, and
 rebuilds the website.
 
@@ -102,11 +101,16 @@ for more. It works like your average price per item when you buy 3 items at
 **The daytime price.** The same download gives a second price for each day
 that counts only 07:00 to 19:00. Elexon numbers a day's half hours from 1
 (midnight) to 48, so that window is half hours 15 to 38. On weekdays the
-power market calls these the "peak" hours. Electricity is dearer then and gas
-power stations do most of their running then, so the all-day average
-undersells what a gas plant earns. `daily_weighted_average` does both sums:
-by default it counts every half hour, and given 15 and 38 it counts only the
+power market calls these the "peak" hours. Comparing the two prices shows how
+much the time of day matters. `daily_weighted_average` does both sums: by
+default it counts every half hour, and given 15 and 38 it counts only the
 daytime ones.
+
+The first guess was that the daytime hours would always pay better. The data
+says otherwise. Over 22 July to 5 December 2026 (137 days) the daytime clean
+spark spread averaged −£6.85/MWh against −£4.80 for the whole day. It was the
+lower of the two in July, August and September and the higher in October,
+November and December. This tracker does not measure why.
 
 The daytime price was added on 6 December 2026, months after the tracker
 started. So the first run after that downloads the older days again and saves

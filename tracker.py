@@ -16,8 +16,8 @@ The clean spark spread also subtracts the cost of the plant's carbon
 emissions.
 
 It also saves a second electricity price for each day that counts only the
-daytime hours, 07:00 to 19:00, when gas power stations do most of their
-running. The website uses it to work out a daytime clean spark spread.
+daytime hours, 07:00 to 19:00. The website uses it to work out a daytime
+clean spark spread, to show how much the time of day matters.
 
 Run it with:   python tracker.py --days 90
 """
@@ -47,8 +47,9 @@ ELEXON_CHUNK_DAYS = 6
 # The daytime hours: 07:00 to 19:00, UK clock time. Elexon numbers the half
 # hours of a day from 1 (midnight to 00:30) up to 48, so 07:00 to 19:00 is
 # half hours 15 to 38. On weekdays the power market calls these the "peak"
-# hours. Gas power stations do most of their running in them, so the daytime
-# price says more about what a gas plant really earns than the all-day price.
+# hours. Saving a price for them alone shows how much the time of day
+# matters. They are not always the dearer hours: from July to September 2026
+# the daytime price was lower than the all-day one on most days.
 # (On the two days a year when the clocks change, a day has 46 or 50 half
 # hours and this window is an hour out. That is close enough here.)
 DAYTIME_FIRST_PERIOD = 15
