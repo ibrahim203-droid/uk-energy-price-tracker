@@ -199,6 +199,7 @@ strong { font-weight: 650; }
 .state.is-flat { background: var(--sunken); color: var(--ink-2); }
 .state.is-flat svg { display: none; }
 .hero-note { color: var(--ink-2); font-size: 14px; margin-top: 12px; }
+.hero-note + .hero-note { margin-top: 4px; }
 .lede { font-size: 18px; line-height: 1.5; text-wrap: pretty; }
 .explain { color: var(--ink-2); font-size: 15px; margin-top: 12px; }
 .notice {
@@ -293,6 +294,37 @@ strong { font-weight: 650; }
 .tip-total dt { color: var(--ink); }
 .tip-foot { color: var(--ink-2); margin-top: 6px; font-size: 12.5px; }
 .chart-hint { color: var(--ink-2); font-size: 13px; margin-top: 8px; }
+
+/* The two-way switch above the spread chart: all day, or daytime hours only. */
+.switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background: var(--sunken);
+  border-radius: 10px;
+  max-width: 100%;
+}
+.switch[hidden] { display: none; }
+.switch button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.switch button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(20, 26, 33, 0.14);
+}
+.switch button:focus-visible { outline: 2px solid var(--elec); outline-offset: 2px; }
 
 /* Findings */
 .findings { display: grid; gap: 12px; margin-top: 16px; }
@@ -407,6 +439,7 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
         {{STATE_TEXT}}
       </p>
       <p class="hero-note">{{DAYS_IN_30}}-day average {{HERO_AVG_30}}. Average over all {{DAY_COUNT}} days {{HERO_AVG_ALL}}.</p>
+      {{HERO_DAYTIME}}
     </div>
     <div>
       <p class="lede">{{HERO_SENTENCE}}</p>
@@ -437,6 +470,10 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
       <h2 id="spread-title">Clean spark spread, day by day</h2>
       <p class="sub">£ per MWh. A bar above the line means electricity sold for more than the gas and carbon cost that day. A bar below means it sold for less.</p>
     </div>
+    <div class="switch" id="spread-switch" role="group" aria-label="Which hours of the day the chart shows" hidden>
+      <button type="button" data-mode="all" aria-pressed="true">All day</button>
+      <button type="button" data-mode="day" aria-pressed="false">Daytime only, 07:00 to 19:00</button>
+    </div>
     <ul class="legend">
       <li><span class="key key-box key-elec"></span>Above zero: in the money</li>
       <li><span class="key key-box key-gas"></span>Below zero: out of the money</li>
@@ -456,7 +493,7 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
 
   <section class="card" aria-labelledby="months-title">
     <h2 id="months-title">Month by month</h2>
-    <p class="sub">Averages in £ per MWh.</p>
+    <p class="sub">Averages in £ per MWh. “Daytime only” is the clean spark spread for 07:00 to 19:00.</p>
     <div class="table-scroll">
       <table>
         <thead>
@@ -467,6 +504,7 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
             <th scope="col">Gas</th>
             <th scope="col">Spark spread</th>
             <th scope="col">Clean spark spread</th>
+            <th scope="col">Daytime only</th>
             <th scope="col">Days below zero</th>
           </tr>
         </thead>
@@ -489,6 +527,8 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
             <th scope="col">Cost from gas, £/MWh</th>
             <th scope="col">Spark spread</th>
             <th scope="col">Clean spark spread</th>
+            <th scope="col">Electricity, daytime, £/MWh</th>
+            <th scope="col">Clean spark spread, daytime</th>
           </tr>
         </thead>
         <tbody>
@@ -510,7 +550,11 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
   = gas price ÷ efficiency + carbon cost
 
 clean spark spread
-  = electricity price − that cost</pre>
+  = electricity price − that cost
+
+daytime clean spark spread
+  = electricity price, 07:00 to 19:00
+    − that cost</pre>
         <p>On {{LATEST_DATE}} electricity was {{EXAMPLE_ELECTRICITY}} per MWh and gas was {{EXAMPLE_GAS}} per MWh. A plant that is {{EFFICIENCY}} efficient burns {{GAS_PER_MWH}} MWh of gas for each MWh of electricity, so the gas cost {{EXAMPLE_GAS_COST}}. Carbon added {{CARBON_COST}}, which makes {{EXAMPLE_COST}}.</p>
         <p>{{EXAMPLE_ELECTRICITY}} minus {{EXAMPLE_COST}} gives a clean spark spread of <strong>{{EXAMPLE_CLEAN}}</strong>. Each figure is rounded to the nearest penny, so a sum can be a penny out.</p>
       </div>
@@ -521,7 +565,7 @@ clean spark spread
           <li>Carbon costs {{CARBON_PRICE}} a tonne on every day: the UK ETS price on {{UK_ETS_DATE}} ({{UK_ETS_PRICE}}) plus Carbon Price Support ({{CARBON_SUPPORT}}). The real UK ETS price moves daily, so other days are approximate.</li>
           <li>Burning 1 MWh of gas releases {{EMISSIONS}} tonnes of CO₂e, from the UK Government conversion factors for 2026.</li>
           <li>A gas day runs from 05:00 to 05:00 and an electricity day from midnight to midnight. Prices with the same date are paired.</li>
-          <li>Prices are daily averages. Gas plants run mostly in the dearer hours of the day, so a day below zero does not mean every plant lost money.</li>
+          <li>The headline figures use the average price across all 24 hours. Gas plants run mostly in the dearer daytime hours, so a day below zero does not mean every plant lost money. That is why the page also works out the spread for 07:00 to 19:00 alone.</li>
           <li>Staff, maintenance, start-up and network costs are left out, so a positive spread is not the same as profit.</li>
         </ul>
       </div>
@@ -529,7 +573,8 @@ clean spark spread
         <h3>Where the prices come from</h3>
         <ul>
           <li>Electricity: the Market Index Price for each half hour, from <a href="https://bmrs.elexon.co.uk/">Elexon’s Insights Solution</a>. The 48 half hours of a day become one price with a volume-weighted average, so busier half hours count for more.</li>
-          <li>Gas: the System Average Price for each gas day, from the <a href="https://data.nationalgas.com/">National Gas data portal</a>.</li>
+          <li>Daytime electricity: the same half-hourly prices, counting only 07:00 to 19:00 (half hours 15 to 38 of the day). On weekdays the power market calls these the peak hours. On the two days a year when the clocks change, the window is an hour out.</li>
+          <li>Gas: the System Average Price for each gas day, from the <a href="https://data.nationalgas.com/">National Gas data portal</a>. The same gas price is used for the all-day and the daytime figures.</li>
         </ul>
       </div>
       <div>
@@ -569,6 +614,13 @@ clean spark spread
   var charts = [];
   var current = null;      // which day is being read, as a position in the lists
   var uid = 0;
+
+  // The spread chart can show the whole day ("all") or 07:00 to 19:00 only ("day").
+  // hasDay is false while the data has no daytime prices, and then the switch stays hidden.
+  var hasDay = !!D.clean_day && D.clean_day.some(function (v) { return v != null; });
+  var mode = "all";
+  function spreadValues() { return mode === "day" ? D.clean_day : D.clean; }
+  function spreadAverage() { return mode === "day" ? D.clean_day_avg7 : D.clean_avg7; }
 
   function svg(name, attrs, parent) {
     var e = document.createElementNS(NS, name);
@@ -693,9 +745,11 @@ clean spark spread
 
   function drawSpread(chart) {
     var f = frame(chart), x = f.x, y = f.y, root = f.root;
+    var values = spreadValues(), average = spreadAverage();
     var zero = y(0);
     var w = Math.min(24, Math.max(1, f.band - 2));     // 2px of air between bars
-    D.clean.forEach(function (v, i) {
+    values.forEach(function (v, i) {
+      if (v == null) return;                           // no figure for this day: no bar
       var tip = y(v), h = Math.max(Math.abs(tip - zero), 0.75);
       var left = x(i) - w / 2, up = v >= 0;
       var r = w >= 6 ? Math.min(4, h) : 0;             // round the far end only
@@ -712,11 +766,12 @@ clean spark spread
       svg("path", { d: d, "class": up ? "bar-up" : "bar-down" }, root);
     });
     svg("line", { x1: f.m.l, x2: f.W - f.m.r, y1: zero, y2: zero, "class": "axis-line" }, root);
-    svg("path", { d: linePath(D.clean_avg7, x, y), "class": "line line-avg" }, root);
+    svg("path", { d: linePath(average, x, y), "class": "line line-avg" }, root);
 
     chart.marks = function (i) {
-      var out = [{ cy: y(D.clean[i]), cls: "dot " + (D.clean[i] >= 0 ? "dot-elec" : "dot-gas") }];
-      if (D.clean_avg7[i] != null) out.push({ cy: y(D.clean_avg7[i]), cls: "dot dot-avg" });
+      var out = [];
+      if (values[i] != null) out.push({ cy: y(values[i]), cls: "dot " + (values[i] >= 0 ? "dot-elec" : "dot-gas") });
+      if (average[i] != null) out.push({ cy: y(average[i]), cls: "dot dot-avg" });
       return out;
     };
     finish(chart, f);
@@ -756,8 +811,10 @@ clean spark spread
     row("Electricity", money(D.electricity[i]), "key-elec");
     row("Cost from gas", money(D.cost[i]), "key-gas");
     row("Clean spark spread", money(D.clean[i], true), "", "tip-total");
+    if (hasDay && D.clean_day[i] != null) row("07:00 to 19:00 only", money(D.clean_day[i], true), "", "");
     var foot = "Gas " + D.gas_p[i].toFixed(2) + "p/kWh";
-    if (D.clean_avg7[i] != null) foot += " \u00b7 7-day average " + money(D.clean_avg7[i], true);
+    var avg = spreadAverage()[i];
+    if (avg != null) foot += " \u00b7 7-day average" + (mode === "day" ? ", 07:00 to 19:00, " : " ") + money(avg, true);
     html("p", "tip-foot", foot, tip);
   }
 
@@ -789,7 +846,8 @@ clean spark spread
     });
     if (announce && live) {
       live.textContent = dayText(dates[i]) + ". Electricity " + money(D.electricity[i]) +
-        ", cost from gas " + money(D.cost[i]) + ", clean spark spread " + money(D.clean[i], true) + " per megawatt-hour.";
+        ", cost from gas " + money(D.cost[i]) + ", clean spark spread " + money(D.clean[i], true) + " per megawatt-hour." +
+        (hasDay && D.clean_day[i] != null ? " From 07:00 to 19:00 only, " + money(D.clean_day[i], true) + "." : "");
     }
   }
 
@@ -830,12 +888,34 @@ clean spark spread
     return [0, e[1]];
   }, drawPrices);
   addChart("chart-spread", [200, 250], function () {
-    var e = extent([D.clean]);
+    // Both sets of figures set the scale, so it stays put when the switch is pressed
+    // and the two views can be compared by eye.
+    var e = extent(hasDay ? [D.clean, D.clean_day] : [D.clean]);
     return [Math.min(0, e[0]), Math.max(0, e[1])];
   }, drawSpread);
 
   function drawAll() { charts.forEach(function (chart) { chart.draw(chart); }); }
   drawAll();
+
+  // The switch above the spread chart. It only appears when there are daytime prices.
+  var switchBox = document.getElementById("spread-switch");
+  if (switchBox && hasDay) {
+    switchBox.hidden = false;
+    switchBox.addEventListener("click", function (e) {
+      var button = e.target.closest ? e.target.closest("button[data-mode]") : null;
+      if (!button || button.getAttribute("data-mode") === mode) return;
+      mode = button.getAttribute("data-mode");
+      Array.prototype.forEach.call(switchBox.querySelectorAll("button"), function (b) {
+        b.setAttribute("aria-pressed", b === button ? "true" : "false");
+      });
+      charts.forEach(function (chart) { if (chart.el.id === "chart-spread") chart.draw(chart); });
+      if (live) {
+        live.textContent = mode === "day"
+          ? "The chart now shows the clean spark spread for 07:00 to 19:00 only."
+          : "The chart now shows the clean spark spread for the whole day.";
+      }
+    });
+  }
 
   // Redraw when the page changes width, so the charts always fit.
   var lastWidth = charts.map(function (c) { return c.el.clientWidth; }).join();

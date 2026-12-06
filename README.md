@@ -5,14 +5,17 @@ spread.
 
 It downloads two wholesale prices and works out the spark spread (roughly
 what a gas power station earns). It also works out the clean spark spread
-(the same, after paying for carbon emissions). It saves everything in a small
-database file and draws it all on one chart. A GitHub Actions workflow runs
+(the same, after paying for carbon emissions), for the whole day and for the
+daytime hours alone (07:00 to 19:00), when gas plants do most of their
+running. It saves everything in a small database file and draws it all on one
+chart. A GitHub Actions workflow runs
 it automatically every day, saves the new data and chart back here, and
 rebuilds the website.
 
 **Live website:** <https://ibrahim203-droid.github.io/uk-energy-price-tracker/>
-shows the latest prices, two charts you can point at, and the figures month
-by month. It is rebuilt every day.
+shows the latest prices, two charts you can point at, a switch between the
+whole day and the daytime hours, and the figures month by month. It is
+rebuilt every day.
 
 ## Quick start
 
@@ -96,6 +99,20 @@ To turn 48 half-hourly prices into one daily price it uses a
 for more. It works like your average price per item when you buy 3 items at
 £1 and 1 at £5: the answer is (3×1 + 1×5) / 4 = £2, not (1 + 5) / 2 = £3.
 
+**The daytime price.** The same download gives a second price for each day
+that counts only 07:00 to 19:00. Elexon numbers a day's half hours from 1
+(midnight) to 48, so that window is half hours 15 to 38. On weekdays the
+power market calls these the "peak" hours. Electricity is dearer then and gas
+power stations do most of their running then, so the all-day average
+undersells what a gas plant earns. `daily_weighted_average` does both sums:
+by default it counts every half hour, and given 15 and 38 it counts only the
+daytime ones.
+
+The daytime price was added on 6 December 2026, months after the tracker
+started. So the first run after that downloads the older days again and saves
+a daytime price for each (`daytime_fetch_start` works out how far back to
+go). The all-day prices already saved are left exactly as they were.
+
 ### Step 2: Get gas prices (`fetch_gas`)
 
 The program asks the National Gas data portal for SAP as a CSV file, which is
@@ -105,12 +122,13 @@ row. SAP is already one price per day, so nothing needs averaging.
 ### Step 3: Save to a database (`open_db`, `save`, `load`)
 
 SQLite stores a whole database in one ordinary file, so there is no server to
-set up. There are three tables. Think of each one as a spreadsheet tab, with
+set up. There are five tables. Think of each one as a spreadsheet tab, with
 one row per day:
 
 | table          | columns                        |
 |----------------|--------------------------------|
 | `electricity`  | `day`, `price_gbp_per_mwh`     |
+| `electricity_daytime` | `day`, `price_gbp_per_mwh` (07:00 to 19:00 only) |
 | `gas`          | `day`, `price_p_per_kwh`       |
 | `spark_spread` | `day`, `spread_gbp_per_mwh`    |
 | `clean_spark_spread` | `day`, `spread_gbp_per_mwh` |
@@ -272,12 +290,18 @@ Good to know:
 `site`. It never goes to the internet: it only reads `energy_prices.db`.
 
 1. It reads every day from the database and works out the cost of making
-   1 MWh of electricity from gas (the gas burned plus the carbon).
+   1 MWh of electricity from gas (the gas burned plus the carbon). The
+   daytime clean spark spread is the daytime electricity price minus that
+   same cost.
 2. It works out the figures the page quotes: the latest day, 30-day
-   averages, the month-by-month table, and how many days were above zero.
+   averages, the last 7 days against the 7 before, weekends against
+   weekdays, the daytime hours against the whole day, the month-by-month
+   table, and how many days were above zero.
 3. It fills in the blanks in `site_template.html`. Blanks look like
    `{{HERO_VALUE}}`. The template holds the page's layout, colours and the
-   small program that draws the two charts in the visitor's browser.
+   small program that draws the two charts in the visitor's browser. A
+   switch above the second chart changes it between the whole day and
+   07:00 to 19:00 only.
 4. It also writes `data.json` and `prices.csv` (the figures, for anyone who
    wants them) and `share.png` (the picture shown when the link is shared).
 
@@ -325,13 +349,16 @@ python -m pytest
 
 The tests run without the internet. They use small examples, some copied
 from the real responses, to check the averaging (including ignoring repeated
-half hours), the CSV reading, the unit conversion, the spark spread
+half hours, and counting only the daytime half hours), how far back to
+download when older days have no daytime price, the CSV reading, the unit conversion, the spark spread
 (including days missing a price, and a different efficiency), the carbon
 cost and clean spark spread, the database and the chart.
 
 `test_site.py` checks the website builder the same way: it makes a six-day
 database with made-up prices, then checks the averages, the month table, the
-wording of dates and money, and that every blank in the page gets filled.
+daytime figures (including days that have none), the last-7-days and weekend
+comparisons, the wording of dates and money, and that every blank in the page
+gets filled.
 
 ## About
 

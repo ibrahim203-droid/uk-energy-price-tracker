@@ -36,6 +36,8 @@ MINUS = "\u2212"
 # An invisible character that stops a line of text breaking at that point.
 # Put after a plus or minus sign, it keeps the sign next to its number.
 NO_BREAK = "\u2060"
+# What a table shows where a day or month has no daytime price.
+NO_VALUE = "n/a"
 
 
 # --- Step 1: read the database ------------------------------------------------
@@ -51,8 +53,15 @@ def load_days(db: sqlite3.Connection) -> list[dict]:
                            the gas burned plus the carbon emitted
       spark        £/MWh   spark spread (electricity minus gas burned)
       clean        £/MWh   clean spark spread (spark spread minus carbon)
+      daytime      £/MWh   electricity price for 07:00 to 19:00 only
+      clean_daytime £/MWh  clean spark spread for 07:00 to 19:00 only:
+                           the daytime price minus the same cost
+
+    The two daytime figures are None (no value) on a day that has no
+    daytime price saved yet.
     """
     electricity = tracker.load(db, "electricity")
+    daytime = tracker.load(db, "electricity_daytime")
     gas = tracker.load(db, "gas")
     spark = tracker.load(db, "spark_spread")
     clean = tracker.load(db, "clean_spark_spread")
@@ -61,14 +70,18 @@ def load_days(db: sqlite3.Connection) -> list[dict]:
     rows = []
     for day in sorted(electricity.keys() & gas.keys() & spark.keys() & clean.keys()):
         gas_gbp = tracker.p_per_kwh_to_gbp_per_mwh(gas[day])
+        cost = round(gas_gbp / tracker.EFFICIENCY + carbon, 2)
+        day_price = daytime.get(day)
         rows.append({
             "day": day,
             "electricity": electricity[day],
             "gas_p": gas[day],
             "gas": round(gas_gbp, 2),
-            "cost": round(gas_gbp / tracker.EFFICIENCY + carbon, 2),
+            "cost": cost,
             "spark": spark[day],
             "clean": clean[day],
+            "daytime": day_price,
+            "clean_daytime": None if day_price is None else round(day_price - cost, 2),
         })
     return rows
 
@@ -84,14 +97,16 @@ def trailing_average(values: list[float], window: int = 7) -> list[float | None]
     """Average of each value and the ones just before it (7 days by default).
 
     It smooths out day-to-day jumps so the trend is easier to see. The first
-    few days have no full week behind them, so they get None (no value).
+    few days have no full week behind them, so they get None (no value). So
+    does any day whose week includes a missing figure.
     """
     out = []
     for i in range(len(values)):
-        if i + 1 < window:
+        week = values[max(0, i + 1 - window):i + 1]
+        if len(week) < window or any(v is None for v in week):
             out.append(None)
         else:
-            out.append(round(mean(values[i + 1 - window:i + 1]), 2))
+            out.append(round(mean(week), 2))
     return out
 
 
@@ -104,6 +119,7 @@ def monthly_summary(rows: list[dict]) -> list[dict]:
 
     out = []
     for (year, month), group in sorted(months.items()):
+        daytime = [r["clean_daytime"] for r in group if r["clean_daytime"] is not None]
         out.append({
             "year": year,
             "month": month,
@@ -114,9 +130,34 @@ def monthly_summary(rows: list[dict]) -> list[dict]:
             "gas": mean([r["gas"] for r in group]),
             "spark": mean([r["spark"] for r in group]),
             "clean": mean([r["clean"] for r in group]),
+            # None if the month has no daytime prices at all.
+            "clean_daytime": mean(daytime) if daytime else None,
             "negative_days": sum(1 for r in group if r["clean"] < 0),
         })
     return out
+
+
+def daytime_summary(rows: list[dict]) -> dict | None:
+    """Compare the 07:00 to 19:00 spread with the all-day one.
+
+    Only days that have a daytime price are counted, and the all-day average
+    is worked out over those same days, so the two are compared like for
+    like. Returns None when no day has a daytime price yet.
+    """
+    days = [r for r in rows if r["clean_daytime"] is not None]
+    if not days:
+        return None
+    below_zero_all_day = [r for r in days if r["clean"] < 0]
+    return {
+        "days": len(days),
+        "average": mean([r["clean_daytime"] for r in days]),
+        "all_day_average": mean([r["clean"] for r in days]),
+        "positive_days": sum(1 for r in days if r["clean_daytime"] > 0),
+        "all_day_positive_days": sum(1 for r in days if r["clean"] > 0),
+        "below_zero_all_day": len(below_zero_all_day),
+        # Days when the whole day was below zero but 07:00 to 19:00 was above it.
+        "rescued_days": sum(1 for r in below_zero_all_day if r["clean_daytime"] > 0),
+    }
 
 
 def summary(rows: list[dict]) -> dict:
@@ -126,7 +167,19 @@ def summary(rows: list[dict]) -> dict:
     clean = [r["clean"] for r in rows]
     weekend = [r["electricity"] for r in rows if r["day"].weekday() >= 5]  # Sat, Sun
     weekday = [r["electricity"] for r in rows if r["day"].weekday() < 5]
+    weekend_clean = [r["clean"] for r in rows if r["day"].weekday() >= 5]
+    weekday_clean = [r["clean"] for r in rows if r["day"].weekday() < 5]
+    # The newest 7 days against the 7 before them. Needs 14 days of prices.
+    last_7 = previous_7 = None
+    if len(rows) >= 14:
+        last_7 = {"average": mean(clean[-7:]), "positive_days": sum(1 for v in clean[-7:] if v > 0)}
+        previous_7 = {"average": mean(clean[-14:-7])}
     return {
+        "last_7": last_7,
+        "previous_7": previous_7,
+        "weekend_clean": mean(weekend_clean) if weekend_clean else None,
+        "weekday_clean": mean(weekday_clean) if weekday_clean else None,
+        "daytime": daytime_summary(rows),
         "latest": latest,
         "first_day": rows[0]["day"],
         "days": len(rows),
@@ -281,6 +334,16 @@ def findings_html(s: dict, months: list[dict]) -> str:
         f"{long_date(s['worst_clean']['day'])} ({gbp(s['worst_clean']['clean'], signed=True)})."
     ))
 
+    if s["last_7"] is not None:
+        now, before = s["last_7"]["average"], s["previous_7"]["average"]
+        direction = ("up from" if round(now, 2) > round(before, 2) else
+                     "down from" if round(now, 2) < round(before, 2) else "the same as")
+        items.append((
+            f"The last 7 days averaged {gbp(now, signed=True)} per MWh,",
+            f"{direction} {gbp(before, signed=True)} in the 7 days before. "
+            f"{s['last_7']['positive_days']} of the 7 were in the money."
+        ))
+
     if len(months) >= 2:
         this, prev = months[-1], months[-2]
         this_name, prev_name = calendar.month_name[this["month"]], calendar.month_name[prev["month"]]
@@ -292,13 +355,29 @@ def findings_html(s: dict, months: list[dict]) -> str:
             f"and gas {gbp(this['gas'])} against {gbp(prev['gas'])}."
         ))
 
+    d = s["daytime"]
+    if d is not None:
+        better = ("pay better" if round(d["average"], 2) > round(d["all_day_average"], 2) else
+                  "pay worse" if round(d["average"], 2) < round(d["all_day_average"], 2) else "pay the same")
+        # Say how many days are being compared only when some days have no daytime price.
+        over = "" if d["days"] == n else f" over the {d['days']} days that have a daytime price"
+        rest = (f"Counting only 07:00 to 19:00, when gas plants do most of their running, the clean spark "
+                f"spread has averaged {gbp(d['average'], signed=True)}{over}, against "
+                f"{gbp(d['all_day_average'], signed=True)} across the whole day.")
+        if d["below_zero_all_day"]:
+            days_word = "day" if d["below_zero_all_day"] == 1 else "days"
+            rest += (f" On {d['rescued_days']} of the {d['below_zero_all_day']} {days_word} when the whole "
+                     "day was below zero, the daytime hours were still above it.")
+        items.append((f"Daytime hours {better}.", rest))
+
     if s["weekend_electricity"] is not None and s["weekday_electricity"] is not None:
         cheaper = "cheaper" if s["weekend_electricity"] < s["weekday_electricity"] else "dearer"
-        items.append((
-            f"Weekends are {cheaper}.",
-            f"Electricity has averaged {gbp(s['weekend_electricity'])} on Saturdays and Sundays and "
-            f"{gbp(s['weekday_electricity'])} on weekdays."
-        ))
+        rest = (f"Electricity has averaged {gbp(s['weekend_electricity'])} on Saturdays and Sundays and "
+                f"{gbp(s['weekday_electricity'])} on weekdays")
+        if s["weekend_clean"] is not None and s["weekday_clean"] is not None:
+            rest += (f", which puts the clean spark spread at {gbp(s['weekend_clean'], signed=True)} at "
+                     f"weekends and {gbp(s['weekday_clean'], signed=True)} on weekdays")
+        items.append((f"Weekends are {cheaper}.", rest + "."))
 
     return "".join(
         f"<li><strong>{html.escape(lead)}</strong> {html.escape(rest)}</li>" for lead, rest in items
@@ -316,10 +395,16 @@ def monthly_table_html(months: list[dict]) -> str:
             f"<td>{gbp(m['gas'])}</td>"
             f"<td>{gbp(m['spark'], signed=True)}</td>"
             f"<td>{gbp(m['clean'], signed=True)}</td>"
+            f"<td>{signed_or_blank(m['clean_daytime'])}</td>"
             f"<td>{m['negative_days']} of {m['days']}</td>"
             "</tr>"
         )
     return "".join(rows)
+
+
+def signed_or_blank(value: float | None) -> str:
+    """A signed amount such as +£12.34, or "n/a" where there is no figure."""
+    return NO_VALUE if value is None else gbp(value, signed=True)
 
 
 def daily_table_html(rows: list[dict]) -> str:
@@ -333,13 +418,19 @@ def daily_table_html(rows: list[dict]) -> str:
             f"<td>{gbp(r['cost'])}</td>"
             f"<td>{gbp(r['spark'], signed=True)}</td>"
             f"<td>{gbp(r['clean'], signed=True)}</td>"
+            f"<td>{NO_VALUE if r['daytime'] is None else gbp(r['daytime'])}</td>"
+            f"<td>{signed_or_blank(r['clean_daytime'])}</td>"
             "</tr>"
         )
     return "".join(out)
 
 
 def chart_data(rows: list[dict]) -> dict:
-    """The figures the charts on the page draw, as plain lists."""
+    """The figures the charts on the page draw, as plain lists.
+
+    The three "day" lists are for 07:00 to 19:00 only. They hold null (no
+    value) for any day without a daytime price.
+    """
     return {
         "days": [r["day"].isoformat() for r in rows],
         "electricity": [r["electricity"] for r in rows],
@@ -348,6 +439,9 @@ def chart_data(rows: list[dict]) -> dict:
         "spark": [r["spark"] for r in rows],
         "clean": [r["clean"] for r in rows],
         "clean_avg7": trailing_average([r["clean"] for r in rows], 7),
+        "electricity_day": [r["daytime"] for r in rows],
+        "clean_day": [r["clean_daytime"] for r in rows],
+        "clean_day_avg7": trailing_average([r["clean_daytime"] for r in rows], 7),
     }
 
 
@@ -359,10 +453,14 @@ def write_csv(rows: list[dict], path: str) -> None:
         writer.writerow([
             "day", "electricity_gbp_per_mwh", "gas_p_per_kwh", "gas_gbp_per_mwh",
             "cost_of_1mwh_from_gas_gbp", "spark_spread_gbp_per_mwh", "clean_spark_spread_gbp_per_mwh",
+            "electricity_0700_to_1900_gbp_per_mwh", "clean_spark_spread_0700_to_1900_gbp_per_mwh",
         ])
         for r in rows:
+            # A day with no daytime price gets two empty cells at the end.
             writer.writerow([r["day"].isoformat(), r["electricity"], r["gas_p"], r["gas"],
-                             r["cost"], r["spark"], r["clean"]])
+                             r["cost"], r["spark"], r["clean"],
+                             "" if r["daytime"] is None else r["daytime"],
+                             "" if r["clean_daytime"] is None else r["clean_daytime"]])
 
 
 def draw_share_image(rows: list[dict], path: str) -> None:
@@ -442,6 +540,12 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
     if repo_url:
         repo_link = f' The code is on <a href="{html.escape(repo_url)}">GitHub</a>.'
 
+    # One more line under the headline figure, when the newest day has a daytime price.
+    hero_daytime = ""
+    if latest["clean_daytime"] is not None:
+        hero_daytime = ('<p class="hero-note">Daytime hours only, 07:00 to 19:00: '
+                        f'{gbp(latest["clean_daytime"], signed=True)}.</p>')
+
     values = {
         "SITE_URL": html.escape(site_url),
         "DATA_JSON": json.dumps(chart_data(rows), separators=(",", ":")),
@@ -455,6 +559,7 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
         "HERO_AVG_30": gbp(s["average_30"]["clean"], signed=True),
         "DAYS_IN_30": str(s["days_in_30"]),
         "HERO_AVG_ALL": gbp(s["clean_average"], signed=True),
+        "HERO_DAYTIME": hero_daytime,
         "STATE_CLASS": state_class,
         "STATE_TEXT": state_text,
         "STALE_NOTICE": stale,
