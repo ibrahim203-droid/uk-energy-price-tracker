@@ -1,4 +1,4 @@
-# uk-energy-tracker
+# UK Energy Price Tracker
 
 Daily UK gas and electricity price tracker, with spark spread and clean spark
 spread.
@@ -10,7 +10,7 @@ database file and draws it all on one chart. A GitHub Actions workflow runs
 it automatically every day, saves the new data and chart back here, and
 rebuilds the website.
 
-**Live website:** <https://ibrahim203-droid.github.io/uk-energy-tracker/>
+**Live website:** <https://ibrahim203-droid.github.io/uk-energy-price-tracker/>
 shows the latest prices, two charts you can point at, and the figures month
 by month. It is rebuilt every day.
 
@@ -57,7 +57,7 @@ same carbon price (£80.97/t) for every day. All figures are averages in £/MWh.
   (£290.45, spark spread +£145.57).
 
 These numbers are a snapshot. The chart above updates every day, and the
-[website](https://ibrahim203-droid.github.io/uk-energy-tracker/) works the
+[website](https://ibrahim203-droid.github.io/uk-energy-price-tracker/) works the
 same figures out again from the latest data.
 
 ## What the two prices are
