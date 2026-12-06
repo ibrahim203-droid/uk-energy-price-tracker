@@ -17,7 +17,9 @@ emissions.
 
 It also saves a second electricity price for each day that counts only the
 daytime hours, 07:00 to 19:00. The website uses it to work out a daytime
-clean spark spread, to show how much the time of day matters.
+clean spark spread, to show how much the time of day matters. And it keeps
+each day's 48 half-hourly prices, so the website can draw the average price
+at each time of day.
 
 Run it with:   python tracker.py --days 90
 """
@@ -165,20 +167,65 @@ def daily_weighted_average(records: list[dict], start: date, end: date,
     return {day: round(money[day] / volume[day], 2) for day in sorted(money)}
 
 
-def daytime_fetch_start(start: date, electricity_days, daytime_days,
-                        max_days_back: int = 400) -> date:
+def half_hour_prices(records: list[dict], start: date, end: date) -> dict[date, list | None]:
+    """Return {day: that day's 48 half-hourly prices, in order}.
+
+    Position 0 in the list is midnight to 00:30, position 1 is 00:30 to
+    01:00, and so on. A half hour with no trading has None instead of a
+    price. A day that does not have exactly half hours 1 to 48 gets None
+    instead of a list: that covers the two days a year when the clocks
+    change (46 or 50 half hours) and any day Elexon has only part of.
+    """
+    days = {}   # day -> {half hour number: price, or None if nothing traded}
+    for r in records:
+        day = date.fromisoformat(r["settlementDate"])
+        if not (start <= day <= end):
+            continue
+        price = r["price"] if r.get("volume") else None
+        days.setdefault(day, {})[r["settlementPeriod"]] = price
+    out = {}
+    for day in sorted(days):
+        if set(days[day]) == set(range(1, 49)):
+            out[day] = [days[day][period] for period in range(1, 49)]
+        else:
+            out[day] = None
+    return out
+
+
+def pack_prices(prices: list | None) -> str:
+    """Turn 48 prices into one line of text for the database, such as
+    "101.5,98.2,,87" (an empty gap means no price for that half hour).
+    A day with no list is saved as an empty line."""
+    if prices is None:
+        return ""
+    return ",".join("" if p is None else f"{p:g}" for p in prices)
+
+
+def unpack_prices(text: str) -> list | None:
+    """The opposite of pack_prices: text from the database back into a list."""
+    if not text:
+        return None
+    return [None if part == "" else float(part) for part in text.split(",")]
+
+
+def backfill_start(start: date, electricity_days, *saved_days, max_days_back: int = 400) -> date:
     """Work out the first day to download half hours for.
 
-    Normally that is just `start`. But the daytime price was added to this
-    program after it had already been running for months, so older days in
-    the database have an all-day price and no daytime price. If any such
-    days exist, start the download at the earliest of them, so they get
-    filled in. Once they are filled this goes back to returning `start`.
+    Normally that is just `start`. But the daytime price and the half-hourly
+    prices were added to this program after it had already been running for
+    months, so older days in the database had an all-day price and nothing
+    else. `saved_days` is one collection of days for each of those newer
+    tables. If any day with an all-day price is missing from one of them,
+    start the download at the earliest such day, so it gets filled in. Once
+    everything is filled this goes back to returning `start`.
     Days more than max_days_back before `start` are left alone, so one odd
     old day can never make every run download years of prices.
     """
     oldest_allowed = start - timedelta(days=max_days_back)
-    missing = {day for day in set(electricity_days) - set(daytime_days) if day >= oldest_allowed}
+    missing = set()
+    for saved in saved_days:
+        missing |= set(electricity_days) - set(saved)
+    missing = {day for day in missing if day >= oldest_allowed}
     return min([start, *missing])
 
 
@@ -231,6 +278,8 @@ def open_db(path: str = DB_FILE) -> sqlite3.Connection:
     db.execute("CREATE TABLE IF NOT EXISTS electricity (day TEXT PRIMARY KEY, price_gbp_per_mwh REAL)")
     # The same price, counting only the half hours from 07:00 to 19:00.
     db.execute("CREATE TABLE IF NOT EXISTS electricity_daytime (day TEXT PRIMARY KEY, price_gbp_per_mwh REAL)")
+    # Each day's 48 half-hourly prices, as one line of text (see pack_prices).
+    db.execute("CREATE TABLE IF NOT EXISTS electricity_half_hours (day TEXT PRIMARY KEY, prices TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS gas (day TEXT PRIMARY KEY, price_p_per_kwh REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS spark_spread (day TEXT PRIMARY KEY, spread_gbp_per_mwh REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS clean_spark_spread (day TEXT PRIMARY KEY, spread_gbp_per_mwh REAL)")
@@ -348,13 +397,15 @@ def main() -> None:
     print(f"Fetching prices from {start} to {end}...")
 
     db = open_db()
-    # One download gives both electricity prices: the all-day one and the
-    # daytime one. Older days that have no daytime price yet are downloaded
-    # too (see daytime_fetch_start), but only their daytime price is saved,
-    # so the all-day prices already in the database stay exactly as they were.
-    half_hours_from = daytime_fetch_start(start, load(db, "electricity"), load(db, "electricity_daytime"))
+    # One download gives all three electricity figures: the all-day price,
+    # the daytime price and the 48 half-hourly prices. Older days that are
+    # missing either of the last two are downloaded too (see backfill_start),
+    # but their all-day price is not saved again, so the all-day prices
+    # already in the database stay exactly as they were.
+    half_hours_from = backfill_start(start, load(db, "electricity"),
+                                     load(db, "electricity_daytime"), load(db, "electricity_half_hours"))
     if half_hours_from < start:
-        print(f"  also filling in daytime prices back to {half_hours_from}")
+        print(f"  also filling in older days back to {half_hours_from}")
     half_hours = fetch_half_hours(half_hours_from, end)
     electricity = daily_weighted_average(half_hours, start, end)
     save(db, "electricity", electricity)
@@ -363,6 +414,9 @@ def main() -> None:
                                      DAYTIME_FIRST_PERIOD, DAYTIME_LAST_PERIOD)
     save(db, "electricity_daytime", daytime)
     print(f"  electricity, 07:00 to 19:00: {len(daytime)} days")
+    by_half_hour = half_hour_prices(half_hours, half_hours_from, end)
+    save(db, "electricity_half_hours", {day: pack_prices(p) for day, p in by_half_hour.items()})
+    print(f"  electricity, half hour by half hour: {len(by_half_hour)} days")
 
     gas = fetch_gas(start, end)
     save(db, "gas", gas)

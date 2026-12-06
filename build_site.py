@@ -25,6 +25,7 @@ import json
 import os
 import sqlite3
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 import tracker
 
@@ -38,6 +39,10 @@ MINUS = "\u2212"
 NO_BREAK = "\u2060"
 # What a table shows where a day or month has no daytime price.
 NO_VALUE = "n/a"
+# UK clock time, which knows when the clocks go forward and back.
+UK_TIME = ZoneInfo("Europe/London")
+# The time-of-day chart needs at least this many days in a season to draw it.
+MIN_DAYS_FOR_A_SEASON = 7
 
 
 # --- Step 1: read the database ------------------------------------------------
@@ -157,6 +162,74 @@ def daytime_summary(rows: list[dict]) -> dict | None:
         "below_zero_all_day": len(below_zero_all_day),
         # Days when the whole day was below zero but 07:00 to 19:00 was above it.
         "rescued_days": sum(1 for r in below_zero_all_day if r["clean_daytime"] > 0),
+    }
+
+
+def load_half_hours(db: sqlite3.Connection) -> dict[date, list]:
+    """Return {day: that day's 48 half-hourly prices} for every day that has
+    them. Position 0 is midnight to 00:30. A half hour nobody traded in is
+    None. Days the tracker could not save 48 prices for are left out."""
+    out = {}
+    for day, text in tracker.load(db, "electricity_half_hours").items():
+        prices = tracker.unpack_prices(text)
+        if prices is not None and len(prices) == 48:
+            out[day] = prices
+    return out
+
+
+def is_summer_time(day: date) -> bool:
+    """True if UK clocks are on British Summer Time at midday on this day.
+    The clocks go forward on the last Sunday of March and back on the last
+    Sunday of October."""
+    return bool(datetime(day.year, day.month, day.day, 12, tzinfo=UK_TIME).dst())
+
+
+def time_of_day(half_hours: dict[date, list], days_wanted: set) -> dict | None:
+    """Average price for each half hour of the day, worked out separately for
+    days on summer time and days on winter time.
+
+    Returns {"summer": {...}, "winter": {...}} with, for each season it has
+    enough days for: how many days, the first and last of them, and a list
+    of 48 average prices (position 0 is midnight to 00:30). Returns None if
+    neither season has enough days. Only days in days_wanted are counted,
+    so this uses the same days as the rest of the page.
+    """
+    seasons = {"summer": [], "winter": []}
+    for day in sorted(half_hours):
+        if day in days_wanted:
+            seasons["summer" if is_summer_time(day) else "winter"].append(day)
+    out = {}
+    for name, days in seasons.items():
+        if len(days) < MIN_DAYS_FOR_A_SEASON:
+            continue
+        prices = []
+        for i in range(48):
+            traded = [half_hours[day][i] for day in days if half_hours[day][i] is not None]
+            prices.append(round(mean(traded), 2) if traded else None)
+        out[name] = {"days": len(days), "first_day": days[0], "last_day": days[-1], "prices": prices}
+    return out or None
+
+
+def half_hour_start(i: int) -> str:
+    """The clock time half hour number i starts at: 0 -> 00:00, 27 -> 13:30."""
+    return f"{i // 2:02d}:{'30' if i % 2 else '00'}"
+
+
+def season_facts(prices: list) -> dict:
+    """The few figures the page quotes about one season's 48 average prices."""
+    known = [(p, i) for i, p in enumerate(prices) if p is not None]
+    daytime = [p for p, i in known if tracker.DAYTIME_FIRST_PERIOD - 1 <= i <= tracker.DAYTIME_LAST_PERIOD - 1]
+    rest = [p for p, i in known if not (tracker.DAYTIME_FIRST_PERIOD - 1 <= i <= tracker.DAYTIME_LAST_PERIOD - 1)]
+    cheapest, dearest = min(known), max(known)
+    return {
+        "cheapest_price": cheapest[0], "cheapest_at": half_hour_start(cheapest[1]),
+        "dearest_price": dearest[0], "dearest_at": half_hour_start(dearest[1]),
+        "daytime": mean(daytime) if daytime else None,
+        "rest": mean(rest) if rest else None,
+        # Six four-hour blocks: midnight to 04:00, 04:00 to 08:00, and so on.
+        "blocks": [mean([p for p in prices[b * 8:b * 8 + 8] if p is not None])
+                   if any(p is not None for p in prices[b * 8:b * 8 + 8]) else None
+                   for b in range(6)],
     }
 
 
@@ -312,7 +385,28 @@ def hero_sentence(latest: dict) -> str:
             "just covered its gas and its carbon emissions.")
 
 
-def findings_html(s: dict, months: list[dict]) -> str:
+SEASON_NAMES = {"summer": "summer time", "winter": "winter time"}
+
+
+def time_of_day_sentence(shape: dict) -> str:
+    """One sentence per season: when the cheapest and dearest half hours
+    start, and the 07:00 to 19:00 average against the other twelve hours."""
+    parts = []
+    for name in ("summer", "winter"):
+        if name not in shape:
+            continue
+        f = season_facts(shape[name]["prices"])
+        text = (f"With the clocks on {SEASON_NAMES[name]} ({shape[name]['days']} days), the cheapest half hour "
+                f"started at {f['cheapest_at']} ({gbp(f['cheapest_price'])}) and the dearest at "
+                f"{f['dearest_at']} ({gbp(f['dearest_price'])}).")
+        if f["daytime"] is not None and f["rest"] is not None:
+            text += (f" From 07:00 to 19:00 the price averaged {gbp(f['daytime'])}, against "
+                     f"{gbp(f['rest'])} for the other twelve hours.")
+        parts.append(text)
+    return " ".join(parts)
+
+
+def findings_html(s: dict, months: list[dict], shape: dict | None = None) -> str:
     """A short list of what the data shows so far, written from the figures."""
     n, pos = s["days"], s["positive_days"]
     items = []
@@ -370,6 +464,9 @@ def findings_html(s: dict, months: list[dict]) -> str:
             rest += (f" On {d['rescued_days']} of the {d['below_zero_all_day']} {days_word} when the whole "
                      "day was below zero, the daytime hours were still above it.")
         items.append((f"The daytime hours have {better}.", rest))
+
+    if shape:
+        items.append(("The price depends on the time of day.", time_of_day_sentence(shape)))
 
     if s["weekend_electricity"] is not None and s["weekday_electricity"] is not None:
         cheaper = "cheaper" if s["weekend_electricity"] < s["weekday_electricity"] else "dearer"
@@ -455,13 +552,62 @@ def daily_table_html(rows: list[dict]) -> str:
     return "".join(out)
 
 
-def chart_data(rows: list[dict]) -> dict:
+def season_range(season: dict) -> str:
+    """'22 Jul to 24 Oct 2026', for the chart's key."""
+    first, last = season["first_day"], season["last_day"]
+    if first.year == last.year:
+        return f"{short_date(first)} to {short_date(last)} {last.year}"
+    return f"{short_date(first)} {first.year} to {short_date(last)} {last.year}"
+
+
+def time_of_day_section_html(shape: dict | None) -> str:
+    """The whole "price by time of day" card: heading, key, an empty box the
+    page's own program draws the chart into, and a small table of the same
+    figures in four-hour blocks. Returns nothing if there is no data yet."""
+    if not shape:
+        return ""
+    keys = {"summer": "key-gas", "winter": "key-elec"}
+    names = {"summer": "Summer time", "winter": "Winter time"}
+    present = [name for name in ("summer", "winter") if name in shape]
+    legend = "".join(
+        f'<li><span class="key key-line {keys[name]}"></span>{names[name]}: '
+        f'{html.escape(season_range(shape[name]))}, {shape[name]["days"]} days</li>'
+        for name in present)
+    facts = {name: season_facts(shape[name]["prices"]) for name in present}
+    head = "".join(f'<th scope="col">{names[name]}</th>' for name in present)
+    body = ""
+    for b in range(6):
+        cells = "".join(
+            f"<td>{NO_VALUE if facts[name]['blocks'][b] is None else gbp(facts[name]['blocks'][b])}</td>"
+            for name in present)
+        body += f'<tr><th scope="row">{b * 4:02d}:00 to {b * 4 + 4:02d}:00</th>{cells}</tr>'
+    return (
+        '<section class="card" aria-labelledby="shape-title">'
+        '<div class="card-head">'
+        '<h2 id="shape-title">Electricity price by time of day</h2>'
+        '<p class="sub">£ per MWh. The average price for each half hour of the day, worked out separately '
+        'for days with the clocks on summer time and on winter time. The shaded band is 07:00 to 19:00.</p>'
+        '</div>'
+        f'<ul class="legend">{legend}</ul>'
+        '<div class="chart" id="chart-shape" tabindex="0" role="group" aria-label="Line chart of the average '
+        'electricity price for each half hour of the day, from midnight to midnight. Use the left and right '
+        'arrow keys to read each half hour. The table below gives the same figures in four-hour blocks."></div>'
+        '<p class="chart-hint">Point at the chart, or tap it, to read one half hour.</p>'
+        '<div class="table-scroll"><table><thead><tr><th scope="col">Time of day</th>'
+        f'{head}</tr></thead><tbody>{body}</tbody></table></div>'
+        '</section>'
+    )
+
+
+def chart_data(rows: list[dict], shape: dict | None = None) -> dict:
     """The figures the charts on the page draw, as plain lists.
 
     The three "day" lists are for 07:00 to 19:00 only. They hold null (no
-    value) for any day without a daytime price.
+    value) for any day without a daytime price. "shape" holds the 48 average
+    prices by time of day for each season, or null when there are none yet.
     """
     return {
+        "shape": ({name: shape[name]["prices"] for name in shape} if shape else None),
         "days": [r["day"].isoformat() for r in rows],
         "electricity": [r["electricity"] for r in rows],
         "gas_p": [r["gas_p"] for r in rows],
@@ -544,9 +690,11 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
     now = now or datetime.now(timezone.utc)
     db = tracker.open_db(db_path)
     rows = load_days(db)
+    half_hours = load_half_hours(db)
     db.close()
     if not rows:
         raise RuntimeError("The database has no complete days yet. Run tracker.py first.")
+    shape = time_of_day(half_hours, {r["day"] for r in rows})
 
     s = summary(rows)
     months = monthly_summary(rows)
@@ -578,7 +726,7 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
 
     values = {
         "SITE_URL": html.escape(site_url),
-        "DATA_JSON": json.dumps(chart_data(rows), separators=(",", ":")),
+        "DATA_JSON": json.dumps(chart_data(rows, shape), separators=(",", ":")),
         "LATEST_DATE": long_date(latest["day"]),
         "LATEST_ISO": latest["day"].isoformat(),
         "FIRST_DATE": long_date(s["first_day"]),
@@ -594,7 +742,8 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
         "STATE_TEXT": state_text,
         "STALE_NOTICE": stale,
         "TILES": tiles_html(rows, s),
-        "FINDINGS": findings_html(s, months),
+        "FINDINGS": findings_html(s, months, shape),
+        "TIME_OF_DAY_SECTION": time_of_day_section_html(shape),
         "MONTHLY_ROWS": monthly_table_html(months),
         "DAILY_ROWS": daily_table_html(rows),
         "EFFICIENCY": f"{tracker.EFFICIENCY:.0%}",
@@ -624,7 +773,7 @@ def build(db_path: str = tracker.DB_FILE, out_dir: str = OUT_DIR,
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write(page)
     with open(os.path.join(out_dir, "data.json"), "w", encoding="utf-8") as f:
-        json.dump(chart_data(rows), f, separators=(",", ":"))
+        json.dump(chart_data(rows, shape), f, separators=(",", ":"))
     write_csv(rows, os.path.join(out_dir, "prices.csv"))
     draw_share_image(rows, os.path.join(out_dir, "share.png"))
     return s

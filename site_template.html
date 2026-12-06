@@ -269,6 +269,7 @@ strong { font-weight: 650; }
 .dot-gas { fill: var(--gas); }
 .dot-avg { fill: var(--ink); }
 .cross { stroke: var(--ink-2); stroke-width: 1; }
+.band { fill: var(--sunken); }
 .hit { fill: transparent; cursor: crosshair; }
 
 .tip {
@@ -482,6 +483,8 @@ footer { color: var(--ink-2); font-size: 14px; display: grid; gap: 8px; max-widt
     <div class="chart" id="chart-spread" tabindex="0" role="group" aria-label="Bar chart of the clean spark spread for each day, {{FIRST_DATE}} to {{LATEST_DATE}}, with a 7-day average line. Use the left and right arrow keys to read each day. The same figures are in the table further down."></div>
     <p class="chart-hint">Point at either chart, or tap it, to read one day.</p>
   </section>
+
+  {{TIME_OF_DAY_SECTION}}
 
   <section class="card" aria-labelledby="findings-title">
     <h2 id="findings-title">What the data shows so far</h2>
@@ -894,7 +897,139 @@ daytime clean spark spread
     return [Math.min(0, e[0]), Math.max(0, e[1])];
   }, drawSpread);
 
-  function drawAll() { charts.forEach(function (chart) { chart.draw(chart); }); }
+  // --- The time-of-day chart: 48 half hours across, one line for each season. ---
+  var shapeChart = null;
+  var shapeBox = document.getElementById("chart-shape");
+  var SEASONS = [
+    { key: "summer", name: "Summer time", line: "line-gas", dot: "dot-gas", keyClass: "key-gas" },
+    { key: "winter", name: "Winter time", line: "line-elec", dot: "dot-elec", keyClass: "key-elec" }
+  ].filter(function (s) { return D.shape && D.shape[s.key]; });
+  if (shapeBox && SEASONS.length) {
+    shapeChart = { el: shapeBox, tip: html("div", "tip", null, shapeBox), at: null };
+    shapeChart.tip.hidden = true;
+    shapeBox.addEventListener("keydown", function (e) {
+      var i = shapeChart.at == null ? 24 : shapeChart.at;
+      if (e.key === "ArrowLeft") i = Math.max(0, i - 1);
+      else if (e.key === "ArrowRight") i = Math.min(47, i + 1);
+      else if (e.key === "Home") i = 0;
+      else if (e.key === "End") i = 47;
+      else if (e.key === "Escape") { clearShape(); return; }
+      else return;
+      e.preventDefault();
+      showShape(i, true);
+    });
+    shapeBox.addEventListener("focus", function () {
+      if (shapeBox.matches(":focus-visible")) showShape(shapeChart.at == null ? 24 : shapeChart.at, true);
+    });
+    shapeBox.addEventListener("blur", clearShape);
+  }
+  // 0 -> "00:00", 27 -> "13:30", 48 -> "24:00"
+  function clock(i) { var h = Math.floor(i / 2); return (h < 10 ? "0" : "") + h + ":" + (i % 2 ? "30" : "00"); }
+
+  function drawShape() {
+    var c = shapeChart, box = c.el;
+    var W = Math.max(280, Math.round(box.clientWidth));
+    var small = W < 520;
+    var H = small ? 220 : 280;
+    var m = { t: 12, r: 12, b: 26, l: small ? 42 : 50 };
+    var plotW = W - m.l - m.r, plotH = H - m.t - m.b;
+    var top = extent(SEASONS.map(function (s) { return D.shape[s.key]; }))[1];
+    var step = niceStep(top, small ? 3 : 4);
+    var hi = Math.ceil(top / step) * step;
+    var x = function (i) { return m.l + (i + 0.5) / 48 * plotW; };       // middle of half hour i
+    var xAt = function (hour) { return m.l + hour / 24 * plotW; };       // a clock hour
+    var y = function (v) { return m.t + (hi - v) / hi * plotH; };
+
+    if (c.svg) box.removeChild(c.svg);
+    var root = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, "aria-hidden": "true", focusable: "false" });
+    box.insertBefore(root, box.firstChild);
+    c.svg = root;
+
+    // The shaded band marks 07:00 to 19:00, the hours the daytime figures use.
+    svg("rect", { x: xAt(7), y: m.t, width: xAt(19) - xAt(7), height: plotH, "class": "band" }, root);
+    for (var v = 0; v <= hi + step / 1e6; v += step) {
+      var tick = Math.round(v * 1e6) / 1e6;
+      svg("line", { x1: m.l, x2: W - m.r, y1: y(tick), y2: y(tick), "class": tick === 0 ? "axis-line" : "grid-line" }, root);
+      var label = svg("text", { x: m.l - 8, y: y(tick) + 4, "text-anchor": "end" }, root);
+      label.textContent = axisMoney(tick);
+    }
+    [0, 6, 12, 18, 24].forEach(function (hour) {
+      var px = xAt(hour);
+      svg("line", { x1: px, x2: px, y1: H - m.b, y2: H - m.b + 5, "class": "axis-line" }, root);
+      var t = svg("text", { x: px, y: H - 6, "text-anchor": hour === 0 ? "start" : hour === 24 ? "end" : "middle" }, root);
+      t.textContent = (hour < 10 ? "0" : "") + hour + ":00";
+    });
+    SEASONS.forEach(function (s) {
+      svg("path", { d: linePath(D.shape[s.key], x, y), "class": "line " + s.line }, root);
+    });
+
+    c.hover = svg("g", { visibility: "hidden" }, root);
+    c.cross = svg("line", { y1: m.t, y2: H - m.b, "class": "cross" }, c.hover);
+    c.dots = svg("g", {}, c.hover);
+    c.f = { W: W, x: x, y: y };
+    var hit = svg("rect", { x: m.l, y: 0, width: plotW, height: H, "class": "hit" }, root);
+    function indexAt(evt) {
+      var r = root.getBoundingClientRect();
+      var px = (evt.clientX - r.left) * (W / r.width);
+      return Math.max(0, Math.min(47, Math.floor((px - m.l) / (plotW / 48))));
+    }
+    hit.addEventListener("pointermove", function (e) { showShape(indexAt(e), false); });
+    hit.addEventListener("pointerdown", function (e) { showShape(indexAt(e), false); });
+    hit.addEventListener("pointerleave", function (e) { if (e.pointerType !== "touch") clearShape(); });
+    if (c.at != null) showShape(c.at, false);
+  }
+
+  function showShape(i, announce) {
+    var c = shapeChart;
+    if (!c || !c.f) return;
+    c.at = i;
+    var cx = c.f.x(i);
+    c.cross.setAttribute("x1", cx);
+    c.cross.setAttribute("x2", cx);
+    while (c.dots.firstChild) c.dots.removeChild(c.dots.firstChild);
+    var tip = c.tip;
+    while (tip.firstChild) tip.removeChild(tip.firstChild);
+    var when = clock(i) + " to " + clock(i + 1);
+    html("p", "tip-date", when, tip);
+    var list = html("dl", "", null, tip);
+    var spoken = when + ".";
+    SEASONS.forEach(function (s) {
+      var v = D.shape[s.key][i];
+      if (v == null) return;
+      svg("circle", { cx: cx, cy: c.f.y(v), r: 4.5, "class": "dot " + s.dot }, c.dots);
+      var r = html("div", "tip-row", null, list);
+      var dt = html("dt", "", null, r);
+      html("span", "key key-line " + s.keyClass, null, dt);
+      dt.appendChild(document.createTextNode(s.name));
+      html("dd", "", money(v), r);
+      spoken += " " + s.name + " " + money(v) + ".";
+    });
+    c.hover.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    // On a narrow screen the readout sits above the chart, as on the other charts.
+    var above = c.f.W < 520;
+    tip.style.top = above ? "auto" : "6px";
+    tip.style.bottom = above ? "calc(100% + 6px)" : "auto";
+    var scale = c.el.clientWidth / c.f.W;
+    var px = cx * scale, tw = tip.offsetWidth, room = c.el.clientWidth;
+    var left = px + 14;
+    if (left + tw > room) left = px - 14 - tw;
+    tip.style.left = Math.max(0, Math.min(left, room - tw)) + "px";
+    if (announce && live) live.textContent = spoken + " Pounds per megawatt-hour.";
+  }
+
+  function clearShape() {
+    var c = shapeChart;
+    if (!c) return;
+    c.at = null;
+    if (c.hover) c.hover.setAttribute("visibility", "hidden");
+    c.tip.hidden = true;
+  }
+
+  function drawAll() {
+    charts.forEach(function (chart) { chart.draw(chart); });
+    if (shapeChart) drawShape();
+  }
   drawAll();
 
   // The switch above the spread chart. It only appears when there are daytime prices.
@@ -918,10 +1053,13 @@ daytime clean spark spread
   }
 
   // Redraw when the page changes width, so the charts always fit.
-  var lastWidth = charts.map(function (c) { return c.el.clientWidth; }).join();
+  var watched = charts.map(function (c) { return c.el; });
+  if (shapeChart) watched.push(shapeChart.el);
+  function widths() { return watched.map(function (el) { return el.clientWidth; }).join(); }
+  var lastWidth = widths();
   var timer;
   function resized() {
-    var w = charts.map(function (c) { return c.el.clientWidth; }).join();
+    var w = widths();
     if (w === lastWidth) return;
     lastWidth = w;
     clearTimeout(timer);
@@ -929,13 +1067,14 @@ daytime clean spark spread
   }
   if (window.ResizeObserver) {
     var ro = new ResizeObserver(resized);
-    charts.forEach(function (c) { ro.observe(c.el); });
+    watched.forEach(function (el) { ro.observe(el); });
   } else {
     window.addEventListener("resize", resized);
   }
   // A tap away from the charts closes the readout on touch screens.
   document.addEventListener("pointerdown", function (e) {
     if (!charts.some(function (c) { return c.el.contains(e.target); })) clear();
+    if (shapeChart && !shapeChart.el.contains(e.target)) clearShape();
   });
 })();
 </script>

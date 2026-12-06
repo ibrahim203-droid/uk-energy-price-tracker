@@ -143,6 +143,77 @@ def test_daytime_months_sentence():
     assert build_site.join_words(["July", "August", "September"]) == "July, August and September"
 
 
+def test_summer_time():
+    # In 2026 the clocks go forward on Sun 29 March and back on Sun 25 October.
+    assert not build_site.is_summer_time(date(2026, 3, 28))
+    assert build_site.is_summer_time(date(2026, 3, 29))
+    assert build_site.is_summer_time(date(2026, 10, 24))
+    assert not build_site.is_summer_time(date(2026, 10, 25))
+    assert [build_site.half_hour_start(i) for i in (0, 1, 27, 47)] == ["00:00", "00:30", "13:30", "23:30"]
+
+
+def test_time_of_day():
+    # Eight summer days and three winter days. Every half hour costs £100,
+    # except 13:00 to 13:30 (position 26), which costs £40 on the first
+    # summer day and £60 on the rest, and nobody traded in the very first
+    # half hour of the second summer day.
+    def day_prices(lunch):
+        prices = [100.0] * 48
+        prices[26] = lunch
+        return prices
+    summer_days = [date(2026, 7, n) for n in range(1, 9)]
+    half_hours = {day: day_prices(60.0) for day in summer_days}
+    half_hours[summer_days[0]] = day_prices(40.0)
+    half_hours[summer_days[1]][0] = None
+    for n in (1, 2, 3):
+        half_hours[date(2026, 12, n)] = day_prices(100.0)
+    wanted = set(half_hours)
+
+    shape = build_site.time_of_day(half_hours, wanted)
+    assert list(shape) == ["summer"]                       # three winter days are too few to draw
+    summer = shape["summer"]
+    assert (summer["days"], summer["first_day"], summer["last_day"]) == (8, date(2026, 7, 1), date(2026, 7, 8))
+    assert len(summer["prices"]) == 48
+    assert summer["prices"][26] == 57.5                    # (40 + 7 x 60) / 8
+    assert summer["prices"][0] == 100.0                    # the missing one is left out of the average
+    # A day that is not wanted (no gas price, say) is not counted.
+    assert build_site.time_of_day(half_hours, wanted - {summer_days[0]})["summer"]["days"] == 7
+    assert build_site.time_of_day({}, set()) is None
+
+    facts = build_site.season_facts(summer["prices"])
+    assert (facts["cheapest_at"], facts["cheapest_price"]) == ("13:00", 57.5)
+    assert facts["dearest_price"] == 100.0
+    # 07:00 to 19:00 is 24 half hours: 23 at £100 and one at £57.50.
+    assert round(facts["daytime"], 3) == round((23 * 100 + 57.5) / 24, 3)
+    assert facts["rest"] == 100.0
+    assert facts["blocks"][0] == 100.0 and round(facts["blocks"][3], 3) == round((7 * 100 + 57.5) / 8, 3)
+    sentence = build_site.time_of_day_sentence(shape)
+    assert "summer time (8 days), the cheapest half hour started at 13:00 (£57.50)" in sentence
+    assert "winter time" not in sentence
+
+
+def test_build_with_half_hourly_prices(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_site, "MIN_DAYS_FOR_A_SEASON", 3)    # the test database has only six days
+    db = make_db(tmp_path / "test.db", DAYTIME)
+    prices = [100.0] * 14 + [150.0] * 24 + [100.0] * 10            # dearer from 07:00 to 19:00
+    tracker.save(db, "electricity_half_hours", {day: tracker.pack_prices(prices) for day in ELECTRICITY})
+    tracker.save(db, "electricity_half_hours", {date(2026, 2, 3): ""})   # one day without a full set
+    db.close()
+    out = tmp_path / "site"
+    build_site.build(db_path=str(tmp_path / "test.db"), out_dir=str(out),
+                     now=datetime(2026, 2, 4, 6, 30, tzinfo=timezone.utc))
+    page = (out / "index.html").read_text(encoding="utf-8")
+    assert not re.findall(r"\{\{[A-Z_0-9]+\}\}", page)
+    assert 'id="chart-shape"' in page and "Electricity price by time of day" in page
+    assert "Winter time: 29 Jan to 2 Feb 2026, 5 days" in page         # all six days are in winter; one has no set
+    assert "Summer time:" not in page
+    assert "The price depends on the time of day." in page
+    assert "From 07:00 to 19:00 the price averaged £150.00, against £100.00 for the other twelve hours." in page
+    assert '<th scope="row">08:00 to 12:00</th><td>£150.00</td>' in page
+    data = json.loads((out / "data.json").read_text(encoding="utf-8"))
+    assert list(data["shape"]) == ["winter"] and data["shape"]["winter"] == prices
+
+
 def test_last_seven_days_and_weekends():
     """summary() compares the newest 7 days with the 7 before, and weekends with weekdays."""
     def row(day, clean):
@@ -210,6 +281,8 @@ def test_build_writes_the_site(tmp_path):
     # No daytime prices in this database: the lists are there but empty, the
     # extra line under the headline is left out and the tables say "n/a".
     assert data["clean_day"] == [None] * 6
+    # No half-hourly prices either: no time-of-day chart.
+    assert data["shape"] is None and 'id="chart-shape"' not in page
     assert "Daytime hours only" not in page and "The daytime hours have" not in page
     assert "<td>n/a</td>" in page
 

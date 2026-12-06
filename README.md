@@ -12,9 +12,9 @@ it automatically every day, saves the new data and chart back here, and
 rebuilds the website.
 
 **Live website:** <https://ibrahim203-droid.github.io/uk-energy-price-tracker/>
-shows the latest prices, two charts you can point at, a switch between the
-whole day and the daytime hours, and the figures month by month. It is
-rebuilt every day.
+shows the latest prices, three charts you can point at, a switch between the
+whole day and the daytime hours, the average price at each time of day, and
+the figures month by month. It is rebuilt every day.
 
 ## Quick start
 
@@ -112,10 +112,18 @@ spark spread averaged −£6.85/MWh against −£4.80 for the whole day. It was 
 lower of the two in July, August and September and the higher in October,
 November and December. This tracker does not measure why.
 
-The daytime price was added on 6 December 2026, months after the tracker
-started. So the first run after that downloads the older days again and saves
-a daytime price for each (`daytime_fetch_start` works out how far back to
-go). The all-day prices already saved are left exactly as they were.
+**The 48 half-hourly prices.** The same download is also kept as it came:
+`half_hour_prices` puts each day's 48 prices in order, and `pack_prices`
+turns them into one line of text for the database. The website uses them to
+draw the average price at each time of day. A half hour nobody traded in is
+left blank. The two days a year when the clocks change have 46 or 50 half
+hours, so they are saved as an empty line and left out of that chart.
+
+The daytime price and the half-hourly prices were added on 6 December 2026,
+months after the tracker started. So the first run after each was added
+downloads the older days again and fills them in (`backfill_start` works out
+how far back to go). The all-day prices already saved are left exactly as
+they were.
 
 ### Step 2: Get gas prices (`fetch_gas`)
 
@@ -126,13 +134,14 @@ row. SAP is already one price per day, so nothing needs averaging.
 ### Step 3: Save to a database (`open_db`, `save`, `load`)
 
 SQLite stores a whole database in one ordinary file, so there is no server to
-set up. There are five tables. Think of each one as a spreadsheet tab, with
+set up. There are six tables. Think of each one as a spreadsheet tab, with
 one row per day:
 
 | table          | columns                        |
 |----------------|--------------------------------|
 | `electricity`  | `day`, `price_gbp_per_mwh`     |
 | `electricity_daytime` | `day`, `price_gbp_per_mwh` (07:00 to 19:00 only) |
+| `electricity_half_hours` | `day`, `prices` (the 48 half-hourly prices as text) |
 | `gas`          | `day`, `price_p_per_kwh`       |
 | `spark_spread` | `day`, `spread_gbp_per_mwh`    |
 | `clean_spark_spread` | `day`, `spread_gbp_per_mwh` |
@@ -299,13 +308,15 @@ Good to know:
    same cost.
 2. It works out the figures the page quotes: the latest day, 30-day
    averages, the last 7 days against the 7 before, weekends against
-   weekdays, the daytime hours against the whole day, the month-by-month
-   table, and how many days were above zero.
+   weekdays, the daytime hours against the whole day, the average price for
+   each half hour of the day (separately for days on summer time and on
+   winter time), the month-by-month table, and how many days were above
+   zero.
 3. It fills in the blanks in `site_template.html`. Blanks look like
    `{{HERO_VALUE}}`. The template holds the page's layout, colours and the
-   small program that draws the two charts in the visitor's browser. A
+   small program that draws the three charts in the visitor's browser. A
    switch above the second chart changes it between the whole day and
-   07:00 to 19:00 only.
+   07:00 to 19:00 only. The third chart shows the price by time of day.
 4. It also writes `data.json` and `prices.csv` (the figures, for anyone who
    wants them) and `share.png` (the picture shown when the link is shared).
 
@@ -353,14 +364,16 @@ python -m pytest
 
 The tests run without the internet. They use small examples, some copied
 from the real responses, to check the averaging (including ignoring repeated
-half hours, and counting only the daytime half hours), how far back to
-download when older days have no daytime price, the CSV reading, the unit conversion, the spark spread
+half hours, and counting only the daytime half hours), putting a day's 48
+half-hourly prices in order (and skipping clock-change days), how far back
+to download when older days are missing something, the CSV reading, the unit conversion, the spark spread
 (including days missing a price, and a different efficiency), the carbon
 cost and clean spark spread, the database and the chart.
 
 `test_site.py` checks the website builder the same way: it makes a six-day
 database with made-up prices, then checks the averages, the month table, the
-daytime figures (including days that have none), the last-7-days and weekend
+daytime figures (including days that have none), the price by time of day
+(including which days count as summer time), the last-7-days and weekend
 comparisons, the wording of dates and money, and that every blank in the page
 gets filled.
 

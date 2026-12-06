@@ -33,17 +33,41 @@ def test_daytime_only_average():
     assert tracker.daily_weighted_average(records, d, d) == {d: 284.83}
 
 
-def test_daytime_fetch_start():
+def test_backfill_start():
     start = date(2026, 12, 1)
     saved = [date(2026, 7, 22), date(2026, 11, 30), date(2026, 12, 1)]
-    # Every saved day already has a daytime price: start where we normally would.
-    assert tracker.daytime_fetch_start(start, saved, saved) == start
-    # Older days without one pull the start back to the earliest of them.
-    assert tracker.daytime_fetch_start(start, saved, [date(2026, 12, 1)]) == date(2026, 7, 22)
+    # Every saved day is in both newer tables: start where we normally would.
+    assert tracker.backfill_start(start, saved, saved, saved) == start
+    # Older days missing from either table pull the start back to the earliest of them.
+    assert tracker.backfill_start(start, saved, saved, [date(2026, 12, 1)]) == date(2026, 7, 22)
+    assert tracker.backfill_start(start, saved, saved[1:], saved) == date(2026, 7, 22)
     # A gap inside the normal range changes nothing: it is downloaded anyway.
-    assert tracker.daytime_fetch_start(start, [date(2026, 12, 3)], []) == start
+    assert tracker.backfill_start(start, [date(2026, 12, 3)], [], []) == start
     # A day from years ago is left alone.
-    assert tracker.daytime_fetch_start(start, [date(2020, 1, 1)], []) == start
+    assert tracker.backfill_start(start, [date(2020, 1, 1)], [], []) == start
+
+
+def test_half_hour_prices():
+    d1, d2, d3 = date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)
+    records = []
+    for period in range(1, 49):                                   # an ordinary day
+        records.append({"settlementDate": "2026-01-01", "settlementPeriod": period,
+                        "price": 100 + period, "volume": 0 if period == 3 else 50})
+    for period in range(1, 51):                                   # a 50-half-hour day (clocks go back)
+        records.append({"settlementDate": "2026-01-02", "settlementPeriod": period, "price": 80, "volume": 50})
+    records.append({"settlementDate": "2026-01-04", "settlementPeriod": 1, "price": 70, "volume": 50})  # out of range
+    prices = tracker.half_hour_prices(records, d1, d3)
+    assert list(prices) == [d1, d2]                               # no records at all for 3 Jan
+    assert len(prices[d1]) == 48 and prices[d1][0] == 101 and prices[d1][47] == 148
+    assert prices[d1][2] is None                                  # nothing traded in the third half hour
+    assert prices[d2] is None                                     # not a 48-half-hour day
+
+    # Saving turns a day into one line of text, and loading turns it back.
+    text = tracker.pack_prices(prices[d1])
+    assert text.startswith("101,102,,104,") and text.count(",") == 47
+    assert tracker.unpack_prices(text) == prices[d1]
+    assert tracker.pack_prices(None) == "" and tracker.unpack_prices("") is None
+    assert tracker.pack_prices([81.69, None, 100.0]) == "81.69,,100"
 
 
 def test_parse_gas_csv():
