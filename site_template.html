@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UK Energy Price Tracker</title>
-<meta name="description" content="Daily UK wholesale electricity and gas prices, and the clean spark spread: what a gas power station keeps after paying for gas and carbon. Updated automatically every day.">
+<meta name="description" content="Daily wholesale electricity and gas prices for Great Britain, and the clean spark spread: what a gas power station keeps after paying for gas and carbon. Updated automatically every day.">
 <meta name="robots" content="noindex">
 <meta property="og:type" content="website">
 <meta property="og:title" content="UK Energy Price Tracker">
-<meta property="og:description" content="Daily UK wholesale electricity and gas prices, and what a gas power station keeps after paying for gas and carbon. Latest: {{HERO_VALUE_PLAIN}} per MWh on {{LATEST_DATE}}.">
+<meta property="og:description" content="Daily wholesale electricity and gas prices for Great Britain, and what a gas power station keeps after paying for gas and carbon. Latest: {{HERO_VALUE_PLAIN}} per MWh on {{LATEST_DATE}}.">
 <meta property="og:url" content="{{SITE_URL}}">
 <meta property="og:image" content="{{SITE_URL}}share.png">
 <meta property="og:image:width" content="1200">
@@ -575,6 +575,7 @@ daytime clean spark spread
       <div>
         <h3>Where the prices come from</h3>
         <ul>
+          <li>Both prices are for Great Britain: England, Scotland and Wales. Northern Ireland is not included, because its electricity trades in a separate all-island market with Ireland.</li>
           <li>Electricity: the Market Index Price for each half hour, from <a href="https://bmrs.elexon.co.uk/">Elexon’s Insights Solution</a>. The 48 half hours of a day become one price with a volume-weighted average, so busier half hours count for more.</li>
           <li>Daytime electricity: the same half-hourly prices, counting only 07:00 to 19:00 (half hours 15 to 38 of the day). On weekdays the power market calls these the peak hours. On the two days a year when the clocks change, the window is an hour out.</li>
           <li>Gas: the System Average Price for each gas day, from the <a href="https://data.nationalgas.com/">National Gas data portal</a>. The same gas price is used for the all-day and the daytime figures.</li>
